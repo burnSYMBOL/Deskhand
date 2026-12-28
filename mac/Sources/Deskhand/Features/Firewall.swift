@@ -70,7 +70,7 @@ final class Firewall {
         listed = list
         let now = Set(list.filter { $0 > 1 })
         for pid in now.subtracting(known) {
-            if let id = rule(for: pid) { target(pid, id, cutNew) } else { young[pid] = time + 2_000_000_000 }
+            if let id = rule(for: pid) { target(pid, id, cutNew) } else if !known.isEmpty { young[pid] = time + 2_000_000_000 } // the first look only finds ones that settled long ago
         }
         for gone in known.subtracting(now) { targets[gone] = nil; young[gone] = nil }
         known = now
