@@ -156,6 +156,11 @@ public sealed class Prefs
     public bool NetNames { get; set; } = true;
     public bool NetList { get; set; }
     public bool NetWaiting { get; set; }
+    public bool NetLog { get; set; } // the page shows the log
+    /// <summary>Hold a new program back until the user says yes, and the ones that were answered for or were here before.</summary>
+    public bool AskOn { get; set; }
+    public List<string> AskKnown { get; set; } = [];
+    public bool LogOn { get; set; }
     public List<AppRef> Blocked { get; set; } = [];
     /// <summary>Blocked apps that may go online for a while. They end when Deskhand closes.</summary>
     public List<Pass> Passes { get; set; } = [];

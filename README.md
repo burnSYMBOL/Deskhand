@@ -22,6 +22,8 @@ One small app for windows, scrolling, selected text and internet access. Two nat
 | Text bar: black glass, the accent color under the cursor | yes | yes |
 | Keep awake, with or without an end | yes, also a cup in the menu bar | yes, also in the menu by the clock |
 | Startup items, processes and services | yes | yes |
+| Ask before a new app goes online (off at first) | yes | yes |
+| Log of connections, up to 30 days (off at first) | yes | yes |
 | Uninstall an app with its files elsewhere | yes | no, Windows has its own |
 | Black menu bar that hides the notch, menu bar calendar | yes | no |
 | Stop charging at a percentage | yes | no, every maker does it differently |
@@ -70,6 +72,15 @@ A `Pass` lasts for a time, a number of opens or a number of connections (`Passes
 - **Uninstall**: matches by bundle ID at a dot, so `com.maker.app` never takes files of `com.maker.apps`. Things that only share the name are shown but not ticked. Everything goes to the Trash and can be put back. `Uninstall.allowed` is the last word on what may be moved.
 - **Startup**: on the Mac `launchctl disable` and `enable`, on Windows the same marks Task Manager uses, so files and entries stay. Parts of macOS and Windows can't be changed. Processes are read every 3 seconds, only while that page is open.
 - `--live bar <folder>` tries the bar, calendar and cup in the real menu bar, `--live job` turns a real startup item off and on (macOS shows a note).
+
+## New apps and the log
+
+- **Ask first on the Mac** (`Ask.swift`, `Firewall.fresh`): a program nobody has answered for is cut off at its first report, which can be as early as its first address lookup, and stays off until there is an answer. What is on the Mac when the mode is switched on counts as answered for. Parts of macOS, and what is typed in Terminal, are never asked about. New programs are only held back while Deskhand runs.
+- **Ask first on Windows** (`Ask.cs`, `Net.Doorman`): the helper with administrator rights hears from Windows (`Win32_ProcessStartTrace`) when a program starts, blocks a new one in Windows Firewall at once and has Deskhand ask. So it asks at the start of a program, not at its first connection, and Windows wants its permission each time Deskhand starts. Rules that only wait for an answer go away when Deskhand closes.
+- **Log on the Mac** (`Journal.swift`): nothing runs until macOS reports a connection; then `nettop` is read once, at most every two seconds. A connection that is over by then is noted without its address.
+- **Log on Windows** (`Journal.cs`): reads Windows' list of TCP connections once a second while the log is on, because Windows tells ordinary programs nothing. Shorter connections and UDP can be missed. Stopped tries don't show.
+- The log is one file next to the settings, only on this computer, kept for 30 days or 20 MB. Saved settings hold neither the log nor the list of programs.
+- `--live ask <app> <log>` tries it with a never-seen app and a loose program (`Tests/loose.c`, built as `Loose` next to the test app).
 
 ## Limits
 

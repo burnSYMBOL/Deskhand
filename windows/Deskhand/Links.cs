@@ -18,7 +18,8 @@ public sealed record Link(AppRef App, uint Pid, string Type, string Local, IPAdd
     public bool System => App.Path == "" || App.Path.Contains(@"\Windows\", StringComparison.OrdinalIgnoreCase);
     public string Where => State == LinkState.Waiting ? "Anyone" : Name ?? Address.ToString();
     static readonly Dictionary<int, string> Known = new() { [20] = "FTP", [21] = "FTP", [22] = "SSH", [25] = "Mail", [53] = "DNS", [80] = "HTTP", [123] = "Time", [135] = "RPC", [137] = "NetBIOS", [138] = "NetBIOS", [139] = "Files", [143] = "Mail", [443] = "HTTPS", [445] = "Files", [465] = "Mail", [587] = "Mail", [853] = "DNS", [993] = "Mail", [995] = "Mail", [1900] = "Discovery", [3389] = "Remote desktop", [3478] = "Calls", [5222] = "Chat", [5228] = "Google push", [5353] = "Discovery", [8080] = "HTTP", [8443] = "HTTPS" };
-    public string PortText => Port == 0 ? "" : Known.TryGetValue(Port, out var n) ? $"{Port} {n}" : Port.ToString();
+    public string PortText => Port == 0 ? "" : PortName(Port);
+    public static string PortName(int port) => Known.TryGetValue(port, out var n) ? $"{port} {n}" : port.ToString();
 }
 
 /// <summary>Every connection on this PC, straight from Windows' own tables.</summary>

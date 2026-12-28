@@ -15,7 +15,7 @@ static class Net
     const string Group = "Deskhand";
     public sealed record Rule(string Name, string Path);
     static readonly SemaphoreSlim Gate = new(1, 1);
-    static NamedPipeServerStream? _pipe; static StreamReader? _in; static StreamWriter? _out;
+    static NamedPipeServerStream? _pipe; static StreamWriter? _out; static TaskCompletionSource<string?>? _answer; static bool _asking;
 
     /// <summary>Every program that belongs to a blocked app: the one chosen, and the others in its folder.</summary>
     public static List<string> Programs(string exe)
@@ -55,11 +55,21 @@ static class Net
         try
         {
             dynamic fw = Activator.CreateInstance(Type.GetTypeFromProgID("HNetCfg.FwPolicy2")!)!; var s = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            foreach (dynamic r in fw.Rules) if ((string?)r.Grouping == Group && (bool)r.Enabled && (string?)r.ApplicationName is { } a) s.Add(a);
+            foreach (dynamic r in fw.Rules) if ((string?)r.Grouping == Group && (bool)r.Enabled && (string?)r.ApplicationName is { } a && !((string)r.Name).StartsWith(Held)) s.Add(a);
             return s;
         }
         catch (Exception e) { Program.Log("Reading the firewall: " + e.Message); return null; }
     }
+    /// <summary>The names of rules that hold a new program back until there is an answer.</summary>
+    const string Held = "Deskhand waits: ";
+    /// <summary>Whether a Deskhand that was stopped left programs waiting. They would stay offline without anybody asking.</summary>
+    public static bool Left()
+    {
+        if (!OperatingSystem.IsWindows()) return false;
+        try { dynamic fw = Activator.CreateInstance(Type.GetTypeFromProgID("HNetCfg.FwPolicy2")!)!; foreach (dynamic r in fw.Rules) if ((string?)r.Grouping == Group && ((string)r.Name).StartsWith(Held)) return _left = true; } catch (Exception e) { Program.Log("Reading the firewall: " + e.Message); }
+        return false;
+    }
+    static bool _left;
     public static bool FirewallOn
     {
         get { try { dynamic fw = Activator.CreateInstance(Type.GetTypeFromProgID("HNetCfg.FwPolicy2")!)!; int now = fw.CurrentProfileTypes; foreach (int k in new[] { 1, 2, 4 }) if ((now & k) != 0 && !(bool)fw.FirewallEnabled[k]) return false; } catch { } return true; }
@@ -73,17 +83,18 @@ static class Net
         try
         {
             var want = Wanted(Prefs.Now);
-            if (Active() is { } have && have.SetEquals(want.Select(w => w.Path))) return null;
+            bool ask = Prefs.Now.AskOn && Prefs.Now.NetOn; if (!ask && !_asking && !_left && Active() is { } have && have.SetEquals(want.Select(w => w.Path))) return null;
             if (_pipe is not { IsConnected: true } && await StartHelper() is { } no) return no;
-            await _out!.WriteLineAsync(JsonSerializer.Serialize(new Order(want, Prefs.Now.Passes.Count > 0 ? Wanted(Prefs.Now, true) : null))); await _out.FlushAsync();
-            var answer = await _in!.ReadLineAsync().WaitAsync(TimeSpan.FromSeconds(60));
-            return answer == "ok" ? null : answer ?? "The firewall helper stopped.";
+            var said = _answer = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            await _out!.WriteLineAsync(JsonSerializer.Serialize(new Order(want, Prefs.Now.Passes.Count > 0 || ask ? Wanted(Prefs.Now, true) : null, ask ? Prefs.Now.AskKnown : null))); await _out.FlushAsync();
+            var answer = await said.Task.WaitAsync(TimeSpan.FromSeconds(60));
+            if (answer == "ok") (_asking, _left) = (ask, false); return answer == "ok" ? null : answer ?? "The firewall helper stopped.";
         }
         catch (Exception e) { Program.Log("Firewall: " + e); _pipe?.Dispose(); _pipe = null; return "Windows Firewall could not be changed: " + e.Message; }
         finally { Gate.Release(); }
     }
     /// <summary>What the helper has to block now, and what once Deskhand has closed. Null when that is the same.</summary>
-    sealed record Order(List<Rule> Now, List<Rule>? After);
+    internal sealed record Order(List<Rule> Now, List<Rule>? After, List<string>? Known);
     /// <summary>Asks for administrator rights. False when the answer is no.</summary>
     internal static bool Raise(string name)
     {
@@ -98,35 +109,84 @@ static class Net
         _pipe = new NamedPipeServerStream(name, PipeDirection.InOut, 1, PipeTransmissionMode.Byte, PipeOptions.Asynchronous);
         if (!(Side.Open ? await Side.Raise(name) : Raise(name))) { _pipe.Dispose(); _pipe = null; return "Nothing was changed, because Windows was not given permission."; }
         await _pipe.WaitForConnectionAsync(new CancellationTokenSource(TimeSpan.FromSeconds(60)).Token);
-        _in = new StreamReader(_pipe); _out = new StreamWriter(_pipe);
+        var from = new StreamReader(_pipe); _out = new StreamWriter(_pipe);
+        // Two kinds of lines come back: the answer to an order, and "new" with the path of a program that was held back.
+        _ = Task.Run(async () =>
+        {
+            try { while (await from.ReadLineAsync() is { } l) if (l.StartsWith("new ")) { var path = JsonSerializer.Deserialize<string>(l[4..])!; Avalonia.Threading.Dispatcher.UIThread.Post(() => Ask.Want(path)); } else _answer?.TrySetResult(l); }
+            catch (Exception e) when (e is IOException or ObjectDisposedException or JsonException) { Program.Log("Firewall helper: " + e.Message); }
+            _asking = false; _answer?.TrySetResult(null);
+        });
         return null;
     }
 
     // ---- The helper, running as administrator ----
+
+    /// <summary>Decides what the firewall has to hold: what the user blocked, and new programs that wait for an answer.</summary>
+    internal sealed class Doorman(Action<List<Rule>> write, Action<string> tell, string windows, string? me)
+    {
+        readonly Lock _gate = new(); HashSet<string>? _known; readonly Dictionary<string, Rule> _held = new(StringComparer.OrdinalIgnoreCase); List<Rule> _blocked = []; List<Rule>? _after;
+        public void Obey(Order o, Action done)
+        {
+            lock (_gate)
+            {
+                _after = o.After; _blocked = o.Now; _known = o.Known == null ? null : [.. o.Known];
+                foreach (var h in _held.Keys.ToList()) if (_known == null || _known.Contains(Newcomer.Key(h))) _held.Remove(h);
+                write([.. _blocked, .. _held.Values]); done();
+            }
+        }
+        /// <summary>A program started. If it is new, it is blocked before anything else, and then Deskhand hears of it and asks the user.</summary>
+        public void Started(string? path)
+        {
+            lock (_gate)
+            {
+                if (_known == null || !Newcomer.IsNew(path, _known, windows, me) || _held.ContainsKey(path!) || _blocked.Any(b => b.Path.Equals(path, StringComparison.OrdinalIgnoreCase))) return;
+                bool told = _held.Keys.Any(h => Newcomer.Key(h) == Newcomer.Key(path!)); _held[path!] = new($"{Held}{path!.Split('\\')[^1]} {Mark(path)}", path);
+                write([.. _blocked, .. _held.Values]); if (!told) tell(path);
+            }
+        }
+        /// <summary>Deskhand has closed. Nobody is left to ask, or to end an app's time online, so only the lasting blocks stay.</summary>
+        public void Leave() { lock (_gate) { _known = null; if (_after != null) write(_after); } }
+    }
 
     public static int Helper(string pipe)
     {
         using var p = new NamedPipeClientStream(".", pipe, PipeDirection.InOut);
         p.Connect(20000);
         using var r = new StreamReader(p); using var w = new StreamWriter(p) { AutoFlush = true };
-        List<Rule>? after = null;
+        var door = new Doorman(Write, x => w.WriteLine("new " + JsonSerializer.Serialize(x)), Environment.GetFolderPath(Environment.SpecialFolder.Windows), Environment.ProcessPath); bool watching = false;
         try
         {
             while (r.ReadLine() is { } line) // ends when Deskhand closes
-                try { var o = JsonSerializer.Deserialize<Order>(line)!; after = o.After; Write(o.Now); w.WriteLine("ok"); }
+                try
+                {
+                    var o = JsonSerializer.Deserialize<Order>(line)!; door.Obey(o, () => w.WriteLine("ok"));
+                    if (o.Known != null) { if (!watching) { watching = true; new Thread(() => Watch(door.Started)) { IsBackground = true }.Start(); } foreach (var x in Newcomer.Running().Distinct(StringComparer.OrdinalIgnoreCase)) door.Started(x); }
+                }
                 catch (Exception e) when (e is not IOException) { w.WriteLine("Windows Firewall could not be changed: " + e.Message.ReplaceLineEndings(" ")); }
         }
         catch (IOException) { } // Deskhand was stopped in the middle of something
-        if (after != null) Write(after); // nobody is left to end an app's time online, so end it now
+        door.Leave();
         return 0;
+    }
+    /// <summary>Windows tells about every program that starts. Nothing is looked at in between.</summary>
+    static void Watch(Action<string?> started)
+    {
+        try
+        {
+            dynamic wmi = ((dynamic)Activator.CreateInstance(Type.GetTypeFromProgID("WbemScripting.SWbemLocator")!)!).ConnectServer(".", @"root\cimv2");
+            dynamic news = wmi.ExecNotificationQuery("SELECT * FROM Win32_ProcessStartTrace");
+            while (true) { dynamic e = news.NextEvent(-1); started(Win.PathOf(Convert.ToUInt32(e.Properties_.Item("ProcessID").Value))); }
+        }
+        catch (Exception e) { Program.Log("Watching for new programs: " + e.Message); }
     }
     static void Write(List<Rule> want)
     {
         dynamic fw = Activator.CreateInstance(Type.GetTypeFromProgID("HNetCfg.FwPolicy2")!)!;
-        var old = new List<string>(); var have = new HashSet<string>(StringComparer.OrdinalIgnoreCase); var paths = want.Select(x => x.Path).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var old = new List<string>(); var have = new HashSet<string>(StringComparer.OrdinalIgnoreCase); var names = want.Select(x => x.Name).ToHashSet(); // by name: a program that was only waiting gets a lasting rule once the answer is no
         // Only ever touches rules in Deskhand's own group.
         foreach (dynamic r in fw.Rules)
-            if ((string?)r.Grouping == Group) { if ((bool)r.Enabled && (string?)r.ApplicationName is { } a && paths.Contains(a) && have.Add(a)) continue; old.Add((string)r.Name); }
+            if ((string?)r.Grouping == Group) { if ((bool)r.Enabled && (string?)r.ApplicationName is { } a && names.Contains((string)r.Name) && have.Add(a)) continue; old.Add((string)r.Name); }
         foreach (var n in old) fw.Rules.Remove(n);
         foreach (var x in want)
         {

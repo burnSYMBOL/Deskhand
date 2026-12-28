@@ -24,7 +24,7 @@ public sealed partial class MainWindow : Window
     {
         Title = "Deskhand"; Width = 1000; Height = 720; MinWidth = 860; MinHeight = 580; WindowStartupLocation = WindowStartupLocation.CenterScreen;
         try { Icon = new WindowIcon(AssetLoader.Open(new Uri("avares://Deskhand/app.ico"))); } catch { }
-        _tick = new() { Interval = TimeSpan.FromSeconds(1) }; _tick.Tick += async (_, _) => { if (!_looking && _page == "Internet" && WindowState != WindowState.Minimized && OperatingSystem.IsWindows()) { _looking = true; try { await Task.Run(() => { if (Prefs.Now.NetList) Links.Look(); else Traffic.Look(); }); } catch (Exception e) { Program.Log("Connections: " + e.Message); _tick.Stop(); } finally { _looking = false; } FillNet(); } };
+        _tick = new() { Interval = TimeSpan.FromSeconds(1) }; _tick.Tick += async (_, _) => { if (!_looking && _page == "Internet" && WindowState != WindowState.Minimized && OperatingSystem.IsWindows()) { if (Prefs.Now.NetLog) { await ReadLog(); return; } _looking = true; try { await Task.Run(() => { if (Prefs.Now.NetList) Links.Look(); else Traffic.Look(); }); } catch (Exception e) { Program.Log("Connections: " + e.Message); _tick.Stop(); } finally { _looking = false; } FillNet(); } };
         ActualThemeVariantChanged += (_, _) => Refresh();
         Opened += (_, _) => { Refresh(); }; Closed += (_, _) => { _tick.Stop(); _watch.Stop(); }; _watch.Tick += (_, _) => { if (WindowState != WindowState.Minimized) Look(); };
         Activated += (_, _) => { if (_page == "Mouse") Refresh(); }; // back from Windows' settings
@@ -40,7 +40,7 @@ public sealed partial class MainWindow : Window
     public void Refresh()
     {
         Ui.Dark = ActualThemeVariant == ThemeVariant.Dark; Background = Ui.B(Ui.Page);
-        _map = null; _links = null; _speed = null; _netList = null;
+        _map = null; _links = null; _speed = null; _netList = null; _logLeft = null;
         _tick.IsEnabled = _page == "Internet" && Prefs.Now.Welcomed && !Program.Headless; // the only page with something to follow
         if (!Prefs.Now.Welcomed) { Content = Welcome(); return; }
         Control body = _page switch { "Windows" => WindowsPage(), "Mouse" => MousePage(), "Text bar" => TextPage(), "Internet" => NetPage(), "Keep awake" => AwakePage(), "Startup" => StartupPage(), "General" => GeneralPage(), _ => Overview() };
@@ -220,13 +220,13 @@ public sealed partial class MainWindow : Window
     async Task ApplyNet(Action<Prefs>? change)
     {
         if (_netBusy) return;
-        _netBusy = true; var (before, passes) = (Prefs.Now.Blocked.ToList(), Prefs.Now.Passes); bool on = Prefs.Now.NetOn;
+        _netBusy = true; var (before, passes, ask, known) = (Prefs.Now.Blocked.ToList(), Prefs.Now.Passes, Prefs.Now.AskOn, Prefs.Now.AskKnown); bool on = Prefs.Now.NetOn;
         if (change != null) Set(change);
         _netTrouble = null; FillNet();
         if (OperatingSystem.IsWindows())
         {
             _netTrouble = await Task.Run(Net.Apply);
-            if (_netTrouble != null) Set(p => { p.Blocked = before; p.Passes = passes; if (change == null) p.NetOn = !on; });
+            if (_netTrouble != null) Set(p => { p.Blocked = before; p.Passes = passes; p.AskOn = ask; p.AskKnown = known; if (change == null) p.NetOn = !on; });
             else _stale = false;
         }
         _netBusy = false; if (_page is "Internet" or "Overview") Refresh();
@@ -240,9 +240,10 @@ public sealed partial class MainWindow : Window
         else if (!P.NetOn) top.Children.Add(Ui.Notice("globe", "Blocking is off. Every app can use the internet.", Ui.Warn));
         else if (P.Blocked.Count == 0) top.Children.Add(Ui.Notice("info", "Windows asks for permission the first time you block an app. Blocks stay in place even when Deskhand is closed.", Ui.Brand));
         if (!Program.Headless && OperatingSystem.IsWindows()) Task.Run(() => (!Net.FirewallOn, Net.Active() is { } have && !have.SetEquals(Net.Wanted(Prefs.Now).Select(r => r.Path)))).ContinueWith(t => Dispatcher.UIThread.Post(() => { if (t.IsCompletedSuccessfully && !_netBusy && (_fwOff, _stale) != t.Result) { (_fwOff, _stale) = t.Result; if (_page == "Internet") Refresh(); } }));
-        var views = Ui.Row(0); foreach (var (t, asList) in new[] { ("Map", false), ("Connections", true) })
-        { bool at = P.NetList == asList; var v = Ui.Plain(Ui.T(t, 12.5, at ? FontWeight.SemiBold : FontWeight.Normal, at ? Brushes.White : Ui.B(Ui.Text)), "Show " + t.ToLower(), () => Set(p => p.NetList = asList, true)); v.Height = 30; v.Padding = new(16, 0); v.CornerRadius = new(6); v.Background = at ? Ui.B(Ui.Deep) : Brushes.Transparent; views.Children.Add(v); }
-        top.Children.Add(new Border { Background = Ui.B(Ui.Line, .6), CornerRadius = new(6), HorizontalAlignment = HorizontalAlignment.Left, Child = views });
+        var views = Ui.Row(0); foreach (var (t, asList, asLog) in new[] { ("Map", false, false), ("Connections", true, false), ("Log", false, true) })
+        { bool at = P.NetList == asList && P.NetLog == asLog; var v = Ui.Plain(Ui.T(t, 12.5, at ? FontWeight.SemiBold : FontWeight.Normal, at ? Brushes.White : Ui.B(Ui.Text)), "Show " + t.ToLower(), () => Set(p => (p.NetList, p.NetLog) = (asList, asLog), true)); v.Height = 30; v.Padding = new(16, 0); v.CornerRadius = new(6); v.Background = at ? Ui.B(Ui.Deep) : Brushes.Transparent; views.Children.Add(v); }
+        top.Children.Add(Ui.Split(new Border { Background = Ui.B(Ui.Line, .6), CornerRadius = new(6), HorizontalAlignment = HorizontalAlignment.Left, Child = views }, AskSwitch()));
+        if (P.NetLog) return LogView(top);
         if (P.NetList) return LinksView(top);
         _map = new NetMap(Flip); _speed = new SpeedChart { Height = 48 }; _downText = Ui.T("", 11.5, FontWeight.Medium, Ui.B(Ui.Brand)); _upText = Ui.T("", 11.5, FontWeight.Medium, Ui.B(Ui.Warn));
         var labels = Ui.Row(14, _downText, _upText); labels.Margin = new(14, 0, 0, 2);
@@ -352,6 +353,7 @@ public sealed partial class MainWindow : Window
     async Task Put(Prefs p, bool login)
     {
         var (blocked, on) = (Prefs.Now.Blocked, Prefs.Now.NetOn);
+        if (p.AskOn && p.AskKnown.Count == 0) p.AskKnown = await Task.Run(Newcomer.Present); // the programs on this PC, not on the one the file came from
         Prefs.Take(p); if (login != StartUp.On) StartUp.Set(login);
         if (OperatingSystem.IsWindows()) { _netBusy = true; var no = await Task.Run(Net.Apply); _netBusy = false; if (no != null) { _fileTrouble = "Everything was restored except which apps are blocked. " + no; Set(x => { x.Blocked = blocked; x.NetOn = on; }); } }
     }
@@ -366,8 +368,9 @@ public sealed partial class MainWindow : Window
         return Ui.Col(16, Head("General", null), Ui.CardOf(Ui.Option("Open when I sign in", null, StartUp.On, StartUp.Set), Ui.Option("Show an icon by the clock", P.Tray ? null : "Open Deskhand again to see this window", P.Tray, v => Set(p => p.Tray = v, true))),
             Ui.CardOf(Ui.Line2("Accent color", "Also the button you point at in the text bar", AccentPicker())),
             Ui.CardOf(file),
-            Ui.Split(Ui.Note("Deskhand " + Program.Version), quit));
+            Ui.Split(Ui.Row(14, Ui.Note("Deskhand " + Program.Version), Credit()), quit));
     }
+    static Control Credit() => Ui.Row(4, Ui.Note("Created by"), Ui.Plain(Ui.T("burnSYMBOL.com", 12, FontWeight.Medium, Ui.B(Ui.Brand)), "burnSYMBOL.com", () => Launch("https://burnsymbol.com")));
     Control AccentPicker()
     {
         var row = Ui.Row(7); var now = Prefs.Now.Accent;

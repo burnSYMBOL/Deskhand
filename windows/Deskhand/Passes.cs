@@ -95,7 +95,7 @@ public static class Backup
     static readonly System.Text.Json.JsonSerializerOptions Json = new() { WriteIndented = true, PropertyNameCaseInsensitive = true, PropertyNamingPolicy = System.Text.Json.JsonNamingPolicy.CamelCase };
     public static string Write(Prefs p, bool login)
     {
-        var copy = Prefs.Parse(p.Text()); copy.Passes = []; // those belong to this moment
+        var copy = Prefs.Parse(p.Text()); copy.Passes = []; copy.AskKnown = []; // those belong to this moment and this PC
         return System.Text.Json.JsonSerializer.Serialize(new Doc { Version = Program.Version, Login = login, Settings = System.Text.Json.JsonDocument.Parse(copy.Text()).RootElement }, Json);
     }
     /// <summary>The settings in a file, or why they can't be used.</summary>
@@ -110,7 +110,7 @@ public static class Backup
     /// <summary>Someone may have edited the file, so nothing in it may leave Deskhand unusable.</summary>
     static Prefs Tidy(Prefs p)
     {
-        p.Gap = double.IsFinite(p.Gap) ? Math.Clamp(p.Gap, 0, 24) : 6; p.Passes = []; p.Welcomed = true; p.AwakeMinutes = Math.Clamp(p.AwakeMinutes, 0, 1440);
+        p.Gap = double.IsFinite(p.Gap) ? Math.Clamp(p.Gap, 0, 24) : 6; p.Passes = []; p.AskKnown = []; p.Welcomed = true; p.AwakeMinutes = Math.Clamp(p.AwakeMinutes, 0, 1440);
         if (!Shortcuts.GoodLead(p.Lead)) p.Lead = Shortcuts.FirstLead; if (Accent.Read(p.Accent) == null) p.Accent = Accent.First;
         p.Buttons = [.. p.Buttons.DistinctBy(b => b.Id)];
         foreach (var l in new[] { p.Blocked, p.SnapSkips, p.BarSkips }) l.RemoveAll(a => a is not { Path.Length: > 0, Name: not null });

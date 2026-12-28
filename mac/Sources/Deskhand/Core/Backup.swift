@@ -17,7 +17,7 @@ struct Backup: Codable {
         }
     }
     static func write(_ p: Prefs, login: Bool, version: String) throws -> Data {
-        var p = p; p.passes = [] // those belong to this moment
+        var p = p; p.passes = []; p.askKnown = [] // those belong to this moment and this Mac
         let e = JSONEncoder(); e.outputFormatting = [.prettyPrinted, .sortedKeys]
         return try e.encode(Backup(version: version, login: login, settings: p))
     }
@@ -30,7 +30,7 @@ struct Backup: Codable {
     /// Someone may have edited the file, so nothing in it may leave Deskhand unusable.
     static func tidy(_ p: Prefs) -> Prefs {
         var p = p
-        p.gap = min(max(p.gap, 0), 24); p.pointerSpeed = min(max(p.pointerSpeed, 0.25), 4); p.limit = min(max(p.limit, 20), 100); p.awakeMinutes = min(max(p.awakeMinutes, 0), 1440); p.passes = []; p.welcomed = true; p.importsOffered = true
+        p.gap = min(max(p.gap, 0), 24); p.pointerSpeed = min(max(p.pointerSpeed, 0.25), 4); p.limit = min(max(p.limit, 20), 100); p.awakeMinutes = min(max(p.awakeMinutes, 0), 1440); p.passes = []; p.askKnown = []; p.welcomed = true; p.importsOffered = true
         if !HotKeys.goodLead(p.lead) { p.lead = HotKeys.firstLead }
         if RGB(p.accent) == nil { p.accent = Accent.first }
         var seen = Set<String>(); p.barButtons = p.barButtons.filter { seen.insert($0.id).inserted }
@@ -52,6 +52,6 @@ struct Backup: Codable {
             put(new.settings, new.login); return was
         } catch { say("The settings could not be restored.", error); return nil }
     }
-    static func put(_ p: Prefs, _ login: Bool) { Store.shared.p = p; if login != Live.shared.login { Live.shared.setLogin(login) } }
+    static func put(_ p: Prefs, _ login: Bool) { var p = p; if p.askOn, p.askKnown.isEmpty { p.askKnown = Newcomer.present() }; Store.shared.p = p; if login != Live.shared.login { Live.shared.setLogin(login) } }
     private static func say(_ t: String, _ e: Error) { let a = NSAlert(); a.messageText = t; a.informativeText = e.localizedDescription; a.runModal() }
 }

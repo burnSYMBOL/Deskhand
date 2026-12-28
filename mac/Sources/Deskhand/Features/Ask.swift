@@ -113,6 +113,15 @@ final class Ask: ObservableObject {
     func fake(_ w: [Want]) { wants = w }
 }
 
+/// The card is never the active window, and macOS would show its own buttons gray there.
+private struct CardButton: ButtonStyle {
+    let main: Bool
+    func makeBody(configuration c: Configuration) -> some View {
+        c.label.font(.system(size: 13, weight: .medium)).foregroundStyle(main ? .white : .primary).padding(.horizontal, 15).frame(height: 30)
+            .background(main ? Color.brandDeep : Color.line.opacity(0.7), in: RoundedRectangle(cornerRadius: 7, style: .continuous)).brightness(c.isPressed ? -0.08 : 0).contentShape(Rectangle())
+    }
+}
+
 struct AskCard: View {
     @ObservedObject var ask = Ask.shared
     @ObservedObject var paint = Store.shared // redraws when the accent color changes
@@ -135,9 +144,9 @@ struct AskCard: View {
                 HStack(spacing: 8) {
                     if ask.wants.count > 1 { Text("\(ask.wants.count - 1) more").font(.system(size: 11.5)).foregroundStyle(.secondary) }
                     Spacer()
-                    Button("Keep offline") { ask.answer(w.path, .block) }
-                    Button("Allow") { ask.answer(w.path, .allow) }.buttonStyle(.borderedProminent).tint(.brandDeep)
-                }.controlSize(.large)
+                    Button("Keep offline") { ask.answer(w.path, .block) }.buttonStyle(CardButton(main: false))
+                    Button("Allow") { ask.answer(w.path, .allow) }.buttonStyle(CardButton(main: true))
+                }
             }
             .padding(16).frame(width: 360)
             .background(Color.card, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
