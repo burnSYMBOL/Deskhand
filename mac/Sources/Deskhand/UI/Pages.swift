@@ -230,7 +230,7 @@ struct WindowsPage: View {
     @ObservedObject var store = Store.shared
     @ObservedObject var live = Live.shared
     @State private var over: Spot?
-    private let spots: [Spot] = [.full, .left, .right, .top, .bottom, .topLeft, .topRight, .bottomLeft, .bottomRight, .leftThird, .middleThird, .rightThird, .leftTwoThirds, .rightTwoThirds, .center, .pair, .restore, .nextScreen]
+    private let spots: [Spot] = [.full, .almost, .left, .right, .top, .bottom, .topLeft, .topRight, .bottomLeft, .bottomRight, .leftThird, .middleThird, .rightThird, .leftTwoThirds, .rightTwoThirds, .center, .pair, .restore, .nextScreen]
     var body: some View {
         FeaturePage(page: .windows) {
             HStack(alignment: .top, spacing: 16) {
@@ -259,6 +259,8 @@ struct WindowsPage: View {
                         AppleTiling.set(false); EdgeDrag.shared.recheck(); live.refresh()
                     }.padding(.horizontal, 12).padding(.bottom, 12)
                 }
+                Rule()
+                Switch("Resize neighbors together", "Drag the line between two windows. Hold ⌥ Option to size just one", $store.p.seamOn)
                 Rule()
                 Switch("Offer a window for the other half", "After one window takes a half, pick what goes beside it", $store.p.pickerOn)
                 Rule()
@@ -325,7 +327,15 @@ struct MousePage: View {
             ZStack { Color.scene; WheelScene().scaleEffect(1.25) }.frame(height: 170).clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
             if !live.natural { Notice(symbol: "info.circle", text: "Natural scrolling is off in System Settings, so your mouse already turns the usual way and Deskhand leaves it alone.", tint: .brand) }
             Card { Switch("Include Apple's Magic Mouse", "It scrolls by touch, but most people expect it to act like a mouse", $store.p.magicMouse) }
-            Text("Works for USB and Bluetooth mice as soon as you connect them.").font(.system(size: 12.5)).foregroundStyle(.secondary)
+            Card {
+                Row(title: "Pointer speed", note: "Only for mice. The trackpad keeps its own speed") {
+                    Slider(value: Binding(get: { log2(store.p.pointerSpeed) }, set: { store.p.pointerSpeed = pow(2, $0) }), in: -2...2, step: 0.25) { Text("Pointer speed") }.labelsHidden().frame(width: 190).tint(.brand)
+                    Text(Pointer.label(store.p.pointerSpeed)).font(.system(size: 12)).monospacedDigit().foregroundStyle(.secondary).frame(width: 100, alignment: .trailing)
+                }
+                Rule()
+                Switch("Smooth scrolling", "The page glides instead of jumping with each step of the wheel", $store.p.smoothOn)
+            }
+            Text(Pointer.shared.mice.isEmpty ? "No mouse is connected. These settings start working as soon as you connect one." : "Connected: \(Pointer.shared.mice.joined(separator: ", ")).").font(.system(size: 12.5)).foregroundStyle(.secondary)
         }
     }
 }

@@ -34,6 +34,7 @@ enum LiveChecks {
     static func run(_ what: String) -> Never {
         NSApp.setActivationPolicy(.accessory); NSApp.finishLaunching()
         let a = CommandLine.arguments
+        if what == "links" { linksCheck(); exit(bad == 0 ? 0 : 1) }
         guard AX.trusted, a.count >= 5 else { print("needs Accessibility and a test app"); exit(2) }
         log = a[4]
         // These take over the cursor and the keyboard, so never start while somebody is using the Mac.
@@ -43,7 +44,7 @@ enum LiveChecks {
         let front = NSWorkspace.shared.frontmostApplication, cursor = NSScreen.flip(NSEvent.mouseLocation)
         let ref = AppRef(name: "Check", path: a[3], bundleID: "com.deskhand.check")
         var p = Prefs(); p.snapOn = false; p.mouseOn = false; p.barOn = false; p.mcOn = false; p.quitOn = false; p.pickerOn = false; p.netOn = false; p.menuIcon = false; p.quitOnlyListed = true; p.quitOnly = [ref]; p.blocked = [ref]
-        switch what { case "windows": p.snapOn = true; case "wheel": p.mouseOn = true; case "text": p.barOn = true; case "words": p.barOn = a.contains("bar"); case "mission": p.mcOn = true; case "quit": p.quitOn = true; case "net": p.netOn = true; case "rest": p.snapOn = true; p.mouseOn = true; p.barOn = true; p.mcOn = true; p.quitOn = true; default: break }
+        switch what { case "windows": p.snapOn = true; case "seam": p.snapOn = true; p.dragOn = false; case "smooth": p.mouseOn = true; p.smoothOn = true; case "wheel": p.mouseOn = true; case "text": p.barOn = true; case "words": p.barOn = a.contains("bar"); case "mission": p.mcOn = true; case "quit": p.quitOn = true; case "net": p.netOn = true; case "rest": p.snapOn = true; p.mouseOn = true; p.barOn = true; p.mcOn = true; p.quitOn = true; default: break }
         Store.shared.p = p
         Engine.apply()
         wait(0.4)
@@ -60,6 +61,8 @@ enum LiveChecks {
         switch what {
         case "windows": windowsCheck()
         case "wheel", "wheeloff": wheelCheck()
+        case "seam": seamCheck()
+        case "smooth": smoothCheck()
         case "text": textCheck()
         case "mission": missionCheck()
         case "words": wordsCheck()
@@ -110,6 +113,60 @@ enum LiveChecks {
         Snapper.shared.act(.left, on: w, offerOther: false); wait(0.3)
         Store.shared.p.pickerOn = true
         Snapper.shared.act(.left, on: w); wait(1.6); shot("picker"); OtherHalf.shared.hide()
+    }
+
+    /// The list of connections against what `lsof` says. Touches nothing, so it may run at any time.
+    static func linksCheck() {
+        let sock = socket(AF_INET, SOCK_DGRAM, 0); defer { close(sock) } // a connection of our own to look for; nothing is sent
+        var to = sockaddr_in(); to.sin_len = 16; to.sin_family = UInt8(AF_INET); to.sin_port = UInt16(9).bigEndian; inet_pton(AF_INET, "192.0.2.1", &to.sin_addr)
+        _ = withUnsafePointer(to: &to) { $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { connect(sock, $0, 16) } }
+        Store.shared.p.netNames = false
+        Traffic.shared.start(); let began = Date(); var used = rusage(); getrusage(RUSAGE_SELF, &used)
+        wait(6)
+        let t = Process(), out = Pipe(); t.executableURL = URL(fileURLWithPath: "/usr/sbin/lsof"); t.arguments = ["-nP", "-iTCP", "-sTCP:ESTABLISHED", "-Fn"]; t.standardOutput = out; t.standardError = FileHandle.nullDevice
+        try? t.run(); let text = String(decoding: out.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self); t.waitUntilExit()
+        wait(2.2) // one more reading, so a connection made just before lsof looked is in it
+        let all = Traffic.shared.links; let tcp = all.filter { $0.proto == "TCP" }
+        let theirs = Set(text.split(separator: "\n").compactMap { l -> String? in
+            guard let r = l.range(of: "->") else { return nil }
+            let far = l[r.upperBound...].replacingOccurrences(of: "[", with: "").replacingOccurrences(of: "]", with: "")
+            return far.hasPrefix("127.") || far.hasPrefix("::1:") || far.hasPrefix("fe80") ? nil : far
+        }), ours = Set(tcp.map { "\($0.address):\($0.port)" })
+        print("    \(all.count) connections, \(Set(all.map(\.app.id)).count) programs, \(all.filter { !$0.mine }.count) of the system, after \(Int(Date().timeIntervalSince(began))) s")
+        ok(all.contains { $0.pid == getpid() && $0.address == "192.0.2.1" && $0.port == 9 }, "finds a connection made just now")
+        let missed = theirs.subtracting(ours); ok(theirs.count > 0 && missed.isEmpty, "lists \(theirs.count - missed.count) of the \(theirs.count) open TCP connections lsof sees")
+        ok(all.allSatisfy { !$0.app.name.isEmpty }, "every line has a program"); ok(all.contains { !$0.mine } && all.contains(where: \.mine), "tells the system's programs from yours")
+        Traffic.shared.stop()
+    }
+
+    static func seamCheck() {
+        let w = windows(); guard w.count == 2, let s = NSScreen.main else { ok(false, "two test windows"); return }
+        let q = Snapper.shared.queue, was = w.map(\.frame)
+        q.sync { _ = Snapper.shared.place(w[0], .left); _ = Snapper.shared.place(w[1], .right); w[0].el.raise(); w[1].el.raise() }
+        NSRunningApplication(processIdentifier: pid)?.activate(); wait(0.5)
+        guard let l = w[0].frame, let r = w[1].frame else { return }
+        let gap = r.minX - l.maxX, y = s.usable.midY + 90; var p = CGPoint(x: (l.maxX + r.minX) / 2, y: y)
+        mouse(.mouseMoved, CGPoint(x: p.x - 200, y: y)); wait(0.3); mouse(.mouseMoved, p); wait(0.5); shot("seam")
+        func drag(_ dx: CGFloat, _ n: Int = 24) { mouse(.leftMouseDown, p); for i in 1...n { mouse(.leftMouseDragged, CGPoint(x: p.x + dx * CGFloat(i) / CGFloat(n), y: y)) }; mouse(.leftMouseUp, CGPoint(x: p.x + dx, y: y)); p.x += dx; wait(0.6) }
+        func look(_ what: String, _ dx: CGFloat) {
+            let a = w[0].frame ?? .zero, b = w[1].frame ?? .zero
+            ok(abs(a.maxX - (l.maxX + dx)) < 4 && abs(b.minX - (r.minX + dx)) < 4 && abs(b.maxX - r.maxX) < 4 && a.minX == l.minX, "\(what): left ends at \(Int(a.maxX)), right starts at \(Int(b.minX))"); ok(abs(b.minX - a.maxX - gap) < 3, "the space between is still \(Int(b.minX - a.maxX))")
+        }
+        drag(220); look("dragging right sizes both", 220)
+        drag(-400); look("dragging left sizes both", -180)
+        drag(-2000, 30); let a = w[0].frame ?? .zero, b = w[1].frame ?? .zero
+        ok(a.width >= 100 && abs(b.minX - a.maxX - gap) < 3, "stops at the smallest size: \(Int(a.width)) wide, no overlap")
+        q.sync { _ = Snapper.shared.place(w[0], .restore) }; ok(near(w[0].frame, was[0]), "Put back still goes to the size from before snapping")
+    }
+
+    static func smoothCheck() {
+        guard let f = windows().first?.frame else { ok(false, "test window found"); return }
+        let c = CGPoint(x: f.midX, y: f.midY); mouse(.mouseMoved, c); wait(0.2)
+        let e = CGEvent(scrollWheelEvent2Source: nil, units: .line, wheelCount: 1, wheel1: -2, wheel2: 0, wheel3: 0)!; e.location = c
+        let points = Double(e.getIntegerValueField(.scrollWheelEventPointDeltaAxis1)), want = Glide.distance(points) * (Wheel.natural ? -1 : 1)
+        e.post(tap: .cghidEventTap); wait(1.2)
+        let got = lines("scroll").compactMap { Double($0.dropFirst(7)) }, sum = got.reduce(0, +)
+        ok(got.count >= 10, "one step of the wheel became \(got.count) small ones"); ok(abs(abs(sum) - abs(want)) <= 1, "they add up to \(sum), meant \(want)"); ok((got.first.map(abs) ?? 0) > (got.last.map(abs) ?? 9), "it slows down gently")
     }
 
     static func wheelCheck() {

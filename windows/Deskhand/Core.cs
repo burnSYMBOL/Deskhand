@@ -5,7 +5,7 @@ using System.Text.RegularExpressions;
 
 namespace Deskhand;
 
-public enum Spot { Full, Left, Right, Top, Bottom, TopLeft, TopRight, BottomLeft, BottomRight, LeftThird, MiddleThird, RightThird, LeftTwoThirds, RightTwoThirds, Center, Restore, NextScreen, Pair, Minimize }
+public enum Spot { Full, Almost, Left, Right, Top, Bottom, TopLeft, TopRight, BottomLeft, BottomRight, LeftThird, MiddleThird, RightThird, LeftTwoThirds, RightTwoThirds, Center, Restore, NextScreen, Pair, Minimize }
 
 [StructLayout(LayoutKind.Sequential)]
 public record struct Box(int Left, int Top, int Right, int Bottom)
@@ -20,7 +20,7 @@ public static class Places
 {
     public static string Label(this Spot s) => s switch
     {
-        Spot.Full => "Maximize", Spot.Left => "Left half", Spot.Right => "Right half", Spot.Top => "Top half", Spot.Bottom => "Bottom half",
+        Spot.Full => "Maximize", Spot.Almost => "Almost maximize", Spot.Left => "Left half", Spot.Right => "Right half", Spot.Top => "Top half", Spot.Bottom => "Bottom half",
         Spot.TopLeft => "Top left", Spot.TopRight => "Top right", Spot.BottomLeft => "Bottom left", Spot.BottomRight => "Bottom right",
         Spot.LeftThird => "Left third", Spot.MiddleThird => "Middle third", Spot.RightThird => "Right third", Spot.LeftTwoThirds => "Left two thirds", Spot.RightTwoThirds => "Right two thirds",
         Spot.Center => "Center", Spot.Restore => "Put back", Spot.NextScreen => "Next display", Spot.Pair => "Last two side by side", _ => "Minimize",
@@ -32,7 +32,7 @@ public static class Places
         const double t = 1 / 3.0;
         return s switch
         {
-            Spot.Full => (0, 0, 1, 1), Spot.Left => (0, 0, .5, 1), Spot.Right => (.5, 0, .5, 1), Spot.Top => (0, 0, 1, .5), Spot.Bottom => (0, .5, 1, .5),
+            Spot.Full => (0, 0, 1, 1), Spot.Almost => (.05, .05, .9, .9), Spot.Left => (0, 0, .5, 1), Spot.Right => (.5, 0, .5, 1), Spot.Top => (0, 0, 1, .5), Spot.Bottom => (0, .5, 1, .5),
             Spot.TopLeft => (0, 0, .5, .5), Spot.TopRight => (.5, 0, .5, .5), Spot.BottomLeft => (0, .5, .5, .5), Spot.BottomRight => (.5, .5, .5, .5),
             Spot.LeftThird => (0, 0, t, 1), Spot.MiddleThird => (t, 0, t, 1), Spot.RightThird => (2 * t, 0, t, 1), Spot.LeftTwoThirds => (0, 0, 2 * t, 1), Spot.RightTwoThirds => (t, 0, 2 * t, 1),
             _ => null,
@@ -135,13 +135,18 @@ public sealed class Prefs
     public bool WheelOnBar { get; set; }
     public bool HotkeysOn { get; set; } = true;
     public bool PickerOn { get; set; } = true;
+    public bool SeamOn { get; set; } = true;
     public double Gap { get; set; } = 6;
     public bool DownMinimizes { get; set; }
     public bool MouseOn { get; set; } = true;
+    public bool SmoothOn { get; set; }
     public bool BarOn { get; set; } = true;
     public List<BarButton> Buttons { get; set; } = BarButton.BuiltIn();
     public List<AppRef> BarSkips { get; set; } = [];
     public bool NetOn { get; set; } = true;
+    public bool NetNames { get; set; } = true;
+    public bool NetList { get; set; }
+    public bool NetWaiting { get; set; }
     public List<AppRef> Blocked { get; set; } = [];
     public bool Tray { get; set; } = true;
     public bool Welcomed { get; set; }

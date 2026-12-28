@@ -39,13 +39,42 @@ enum Checks {
 
         ok(Firewall.matches("/Applications/A.app/Contents/MacOS/A", "/Applications/A.app") && !Firewall.matches("/Applications/A.app2/x", "/Applications/A.app"), "path match"); ok(!Firewall.matches("", "/Applications/A.app"), "unknown path is not blocked")
         ok(Firewall.isLoopback(Data([16, 2, 0, 80, 127, 0, 0, 1])) && !Firewall.isLoopback(Data([16, 2, 0, 80, 8, 8, 8, 8])), "loopback")
-        ok(Traffic.parse("Google Chrome H.812,5120,900,")?.pid == 812 && Traffic.parse("time,,bytes_in,bytes_out,") == nil, "nettop line")
+        ok(Traffic.parse("Google Chrome H.812,,5120,900,")?.pid == 812 && Traffic.parse("time,,bytes_in,bytes_out,") == nil, "nettop line")
 
         let t = MissionControl.Thumb(title: "Doc", frame: CGRect(x: 0, y: 0, width: 300, height: 200), index: 0)
         ok(MissionControl.match(t, [("Doc", CGRect(x: 0, y: 0, width: 900, height: 600), "A"), ("Other", CGRect(x: 0, y: 0, width: 900, height: 600), "B")]) == [0], "thumb by title")
         ok(MissionControl.match(t, [("Doc", CGRect(x: 0, y: 0, width: 600, height: 600), "A"), ("Doc", CGRect(x: 0, y: 0, width: 900, height: 600), "A")]) == [1], "thumb by shape")
         ok(MissionControl.match(t, [("Doc", CGRect(x: 0, y: 0, width: 900, height: 600), "A"), ("Doc", CGRect(x: 9, y: 0, width: 900, height: 600), "A")]).count == 2, "twins are not guessed")
         ok(MissionControl.match(t, [("Other", CGRect(x: 0, y: 0, width: 900, height: 600), "A")]).isEmpty, "stranger is left alone")
+
+        // The line between two windows
+        func win(_ i: UInt32, _ x: CGFloat, _ y: CGFloat, _ w: CGFloat, _ h: CGFloat, covers: Bool = false) -> (win: Seam.Win, covers: Bool) { (Seam.Win(id: i, pid: 1, frame: CGRect(x: x, y: y, width: w, height: h)), covers) }
+        let left = win(1, 6, 39, 855, 1012), right = win(2, 867, 39, 855, 1012), mid = CGPoint(x: 864, y: 500)
+        let sm = Seam.find(at: mid, in: [left, right], gap: 6)
+        ok(sm?.upright == true && sm?.first.map(\.id) == [1] && sm?.second.map(\.id) == [2], "the line between two halves is found"); ok(Seam.find(at: CGPoint(x: 700, y: 500), in: [left, right], gap: 6) == nil, "not inside a window")
+        ok(Seam.find(at: CGPoint(x: 864, y: 42), in: [left, right], gap: 6) == nil, "corners are left alone"); ok(Seam.find(at: mid, in: [win(9, 700, 300, 400, 400), left, right], gap: 6) == nil, "a window lying over the line keeps the click")
+        ok(Seam.find(at: mid, in: [win(8, 800, 480, 200, 60, covers: true), left, right], gap: 6) == nil, "so does a menu"); ok(Seam.find(at: mid, in: [left, win(2, 867, 300, 600, 300)], gap: 6) == nil, "windows that only happen to touch are not neighbors")
+        ok(Seam.find(at: mid, in: [left, win(2, 900, 39, 820, 1012)], gap: 6) == nil, "too far apart")
+        let three = Seam.find(at: CGPoint(x: 864, y: 200), in: [left, win(2, 867, 39, 855, 503), win(3, 867, 548, 855, 503)], gap: 6); ok(three?.second.map(\.id) == [2, 3], "two stacked windows move together")
+        let flat = Seam.find(at: CGPoint(x: 1200, y: 545), in: [left, win(2, 867, 39, 855, 503), win(3, 867, 548, 855, 503)], gap: 6); ok(flat?.upright == false && flat?.first.map(\.id) == [2] && flat?.second.map(\.id) == [3], "a line that runs sideways")
+        if let sm { let l = sm.moved(left.win.frame, isFirst: true, by: 100), r = sm.moved(right.win.frame, isFirst: false, by: 100); ok(l.maxX == 961 && r.minX == 967 && r.maxX == 1722 && l.minX == 6, "the space between stays the same") }
+        if let flat { ok(flat.moved(CGRect(x: 0, y: 548, width: 9, height: 503), isFirst: false, by: -40) == CGRect(x: 0, y: 508, width: 9, height: 543), "sideways too") }
+        ok(Seam.limit(-900, first: [(855, 300)], second: [(855, 120)]) == -555 && Seam.limit(900, first: [(855, 300)], second: [(855, 120), (855, 400)]) == 455 && Seam.limit(30, first: [(855, 300)], second: [(855, 120)]) == 30, "no window gets smaller than it can")
+        ok(Spot.almost.frame(in: a, gap: 0).map { abs($0.midX - a.midX) < 1.5 && abs($0.midY - a.midY) < 1.5 && abs($0.width - a.width * 0.9) < 2 } == true, "almost full is centered")
+        ok(Set(HotKeys.all.map { "\($0.code) \($0.command)" }).count == HotKeys.all.count, "every shortcut is different")
+
+        // Mouse
+        ok(Pointer.steps(400, speed: 2) == 200 && Pointer.steps(400, speed: 0.25) == 1600 && Pointer.steps(400, speed: 1000) == 10 && Pointer.steps(1000, speed: 0.25) == 1995, "pointer steps")
+        var g = Glide(), sum = 0, n = 0; g.add(120); while g.moving, n < 500 { sum += g.step(0.008); n += 1 }; ok(sum == 120, "a glide covers the whole distance (\(sum))"); ok((20...110).contains(n), "and ends within a second (\(n * 8) ms)")
+        g = Glide(); sum = 0; g.add(100); for _ in 0..<5 { _ = g.step(0.008) }; g.add(-50); while g.moving { sum += g.step(0.008) }; ok(sum == -50, "turning back takes over at once (\(sum))")
+        ok(Glide.distance(1) == 40 && Glide.distance(-1) == -40 && Glide.distance(0) == 0 && Glide.distance(100) == 300 && Glide.distance(5000) == 900, "wheel distances")
+
+        // Connections
+        ok(Links.parse("tcp4 10.0.0.2:51234<->1.2.3.4:443,Established,5120,900,") == .init(proto: "TCP", local: "10.0.0.2:51234", address: "1.2.3.4", port: 443, state: "Established", down: 5120, up: 900), "connection line")
+        let v6 = Links.parse("quic6 2001:db8::1%en0.62117<->2001:db8::2%en0.443,,1,2,"); ok(v6?.address == "2001:db8::2" && v6?.port == 443 && v6?.proto == "QUIC", "version 6 line")
+        ok(Links.parse("tcp4 127.0.0.1:1<->127.0.0.1:2,Established,1,2,")?.inside == true && Links.parse("tcp6 fe80::1%lo0.1<->fe80::1%lo0.2,,1,2,")?.inside == true && v6?.inside == false, "connections inside this Mac")
+        let wait = Links.parse("udp4 *:5353<->*:*,,1,2,"); ok(wait.map(Links.state) == .waiting, "a waiting port"); ok(Links.parse("apsd.371,,286587,1583408,") == nil && Links.parse(",state,bytes_in,bytes_out,") == nil, "program lines are not connections")
+        ok(Traffic.parse("tcp6 a%en0.1<->b%en0.443,Weird,1,2,") == nil, "connections are not programs"); ok(Links.read(Data([16, 2, 1, 187, 8, 8, 4, 4])).map { "\($0.0) \($0.1)" } == "8.8.4.4 443", "address from macOS")
 
         let old = Store.read(Data(#"{"gap":12,"netOn":false}"#.utf8))
         ok(old?.gap == 12 && old?.netOn == false && old?.barOn == true, "old settings keep working")

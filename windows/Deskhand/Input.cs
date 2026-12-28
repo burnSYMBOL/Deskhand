@@ -15,7 +15,7 @@ static unsafe class Input
     public record Shortcut(Spot Spot, uint Key, string Label, bool Shift = false);
     public static readonly Shortcut[] Shortcuts =
     [
-        new(Spot.Full, 0x0D, "Enter"), new(Spot.Left, 0x25, "←"), new(Spot.Right, 0x27, "→"), new(Spot.Top, 0x26, "↑"), new(Spot.Bottom, 0x28, "↓"),
+        new(Spot.Full, 0x0D, "Enter"), new(Spot.Almost, 'A', "A"), new(Spot.Left, 0x25, "←"), new(Spot.Right, 0x27, "→"), new(Spot.Top, 0x26, "↑"), new(Spot.Bottom, 0x28, "↓"),
         new(Spot.TopLeft, 'U', "U"), new(Spot.TopRight, 'I', "I"), new(Spot.BottomLeft, 'J', "J"), new(Spot.BottomRight, 'K', "K"),
         new(Spot.LeftThird, 'D', "D"), new(Spot.MiddleThird, 'F', "F"), new(Spot.RightThird, 'G', "G"), new(Spot.LeftTwoThirds, 'E', "E"), new(Spot.RightTwoThirds, 'T', "T"),
         new(Spot.Center, 'C', "C"), new(Spot.Restore, 0x08, "Backspace"), new(Spot.Pair, 'S', "S"), new(Spot.NextScreen, 0x27, "→", true),
@@ -97,6 +97,8 @@ static unsafe class Input
         if (code >= 0)
         {
             int m = (int)w; var e = (Win.MouseHook*)l;
+            if (e->Extra == Smooth.Mark) return Win.CallNextHookEx(0, code, w, l);
+            if (m == Win.WM_MOUSEMOVE) SeamDrag.Move(e->Pt);
             if (m is Win.WM_MOUSEWHEEL or Win.WM_MOUSEHWHEEL)
             {
                 // The title bar has the swipe; the page below it must not scroll too.
@@ -107,9 +109,10 @@ static unsafe class Input
                     if (t != 0) { _quietUntil = Environment.TickCount64 + 400; Mover.Do((short)(e->Data >> 16) > 0 ? Spot.Full : Prefs.Now.DownMinimizes ? Spot.Minimize : Spot.Restore, t); return 1; }
                 }
                 TextBar.Hide();
+                if (Smooth.Scroll((short)(e->Data >> 16), m == Win.WM_MOUSEHWHEEL, (e->Flags & 3) != 0, e->Pt)) return 1;
             }
-            else if (m is Win.WM_LBUTTONDOWN or Win.WM_RBUTTONDOWN) { _swipe?.Cancel(); TextBar.Down(e->Pt.X, e->Pt.Y, e->Time); }
-            else if (m == Win.WM_LBUTTONUP) TextBar.Up(e->Pt.X, e->Pt.Y, e->Time);
+            else if (m is Win.WM_LBUTTONDOWN or Win.WM_RBUTTONDOWN) { _swipe?.Cancel(); Smooth.Stop(); if (m == Win.WM_LBUTTONDOWN && SeamDrag.Down(e->Pt)) { TextBar.Hide(); return 1; } TextBar.Down(e->Pt.X, e->Pt.Y, e->Time); }
+            else if (m == Win.WM_LBUTTONUP) { if (SeamDrag.Up()) return 1; TextBar.Up(e->Pt.X, e->Pt.Y, e->Time); }
         }
         return Win.CallNextHookEx(0, code, w, l);
     }

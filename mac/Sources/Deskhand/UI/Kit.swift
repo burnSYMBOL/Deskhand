@@ -25,7 +25,7 @@ enum Page: String, CaseIterable, Identifiable {
     static let features: [Page] = [.windows, .mouse, .text, .mission, .quit, .internet]
     var title: String {
         switch self {
-        case .overview: "Overview"; case .windows: "Windows"; case .mouse: "Mouse wheel"; case .text: "Text bar"
+        case .overview: "Overview"; case .windows: "Windows"; case .mouse: "Mouse"; case .text: "Text bar"
         case .mission: "Mission Control"; case .quit: "Quit on close"; case .internet: "Internet"; case .general: "General"
         }
     }
@@ -43,7 +43,7 @@ enum Page: String, CaseIterable, Identifiable {
         case .text: "Select text in any app and a small bar appears next to it."
         case .mission: "Every window in Mission Control gets a close button."
         case .quit: "Closing an app's last window quits the app."
-        case .internet: "Click an app to cut it off. Click again to let it back on."
+        case .internet: "See what's online. Cut an app off, or let it back on."
         case .general: ""
         }
     }

@@ -48,10 +48,13 @@ final class Live: ObservableObject {
 enum Engine {
     static func apply() {
         if AX.trusted { Taps.shared.start() }
-        HotKeys.shared.update(); TextBar.shared.update(); MissionControl.shared.update(); QuitOnClose.shared.update(); Firewall.shared.update()
+        HotKeys.shared.update(); TextBar.shared.update(); MissionControl.shared.update(); QuitOnClose.shared.update(); Firewall.shared.update(); Pointer.shared.update()
     }
     static func apply(_ old: Prefs, _ new: Prefs) {
         if old.snapOn != new.snapOn || old.hotkeysOn != new.hotkeysOn { HotKeys.shared.update() }
+        if old.pointerSpeed != new.pointerSpeed || old.mouseOn != new.mouseOn { Pointer.shared.update() }
+        if !new.mouseOn || !new.smoothOn { Smooth.shared.stop() }
+        if !new.snapOn || !new.seamOn { SeamDrag.shared.stop() }
         if old.barOn != new.barOn { TextBar.shared.update() }
         if old.mcOn != new.mcOn { MissionControl.shared.update() }
         if old.quitOn != new.quitOn { QuitOnClose.shared.update() }
@@ -91,7 +94,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         Engine.apply()
         Guard.takeOver()
         updateMenu()
-        timer = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { _ in Live.shared.refresh(); MissionControl.shared.checkDock() }
+        timer = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { _ in Live.shared.refresh(); MissionControl.shared.checkDock(); Pointer.shared.check() }
         timer?.tolerance = 0.5
         makeMainMenu()
         let atLogin = NSAppleEventManager.shared().currentAppleEvent?.paramDescriptor(forKeyword: keyAEPropData)?.enumCodeValue == keyAELaunchedAsLogInItem
@@ -105,6 +108,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         for a in QuitOnClose.unityApps() where known.insert(a.id).inserted { Imports.add([a], to: &Store.shared.p.quitNever) }
         Store.defaults.set(Array(known), forKey: "unityAdded")
     }
+
+    func applicationWillTerminate(_ n: Notification) { Pointer.shared.restore() }
 
     func applicationShouldHandleReopen(_ s: NSApplication, hasVisibleWindows: Bool) -> Bool { showWindow(); return false }
 
@@ -155,7 +160,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             (menu ?? m).addItem(i)
         }
         if !AX.trusted { add("Finish setting up…", #selector(open(_:)), symbol: "exclamationmark.triangle"); m.addItem(.separator()) }
-        for s in [Spot.left, .right, .full, .pair, .restore] { add(s.label, #selector(snap(_:)), tag: s.rawValue) }
+        for s in [Spot.left, .right, .full, .almost, .pair, .restore] { add(s.label, #selector(snap(_:)), tag: s.rawValue) }
         let more = NSMenu()
         for s in [Spot.top, .bottom, .topLeft, .topRight, .bottomLeft, .bottomRight, .leftThird, .middleThird, .rightThird, .leftTwoThirds, .rightTwoThirds, .center, .nextScreen] {
             add(s.label, #selector(snap(_:)), tag: s.rawValue, to: more)

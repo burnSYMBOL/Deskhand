@@ -23,7 +23,7 @@ static class Mover
     });
 
     static readonly string[] Shell = ["Progman", "WorkerW", "Shell_TrayWnd", "Shell_SecondaryTrayWnd", "Windows.UI.Core.CoreWindow", "XamlExplorerHostIslandWindow"];
-    static bool Movable(nint h) => h != 0 && Win.IsWindowVisible(h) && !Shell.Contains(Win.Class(h)) && (Win.GetWindowLong(h, -16) & 0x00C40000) != 0; // has a caption or a sizing border
+    internal static bool Movable(nint h) => h != 0 && Win.IsWindowVisible(h) && !Shell.Contains(Win.Class(h)) && (Win.GetWindowLong(h, -16) & 0x00C40000) != 0; // has a caption or a sizing border
 
     /// <summary>The window whose title bar is under the point, 0 if none.</summary>
     public static nint TitleBar(Win.Point p)
@@ -78,7 +78,7 @@ static class Mover
         {
             // A window that refuses to get that small stays against its edge instead of hanging off the screen.
             var got = Win.Frame(h);
-            int dx = part.X > 0.01 && part.X + part.W > 0.99 && got.Width > goal.Width + 2 ? goal.Width - got.Width : 0, dy = part.Y > 0.01 && got.Height > goal.Height + 2 ? goal.Height - got.Height : 0;
+            int dx = part.X > 0.01 && part.X + part.W > 0.99 && got.Width > goal.Width + 2 ? goal.Width - got.Width : 0, dy = part.Y > 0.01 && part.Y + part.H > 0.99 && got.Height > goal.Height + 2 ? goal.Height - got.Height : 0;
             if (dx != 0 || dy != 0) Win.SetWindowPos(h, 0, Raw(h).Left + dx, Raw(h).Top + dy, 0, 0, 0x15);
             Placed[h] = Win.Frame(h);
         }
@@ -91,7 +91,10 @@ static class Mover
         var f = Win.Frame(h);
         if (!Placed.TryGetValue(h, out var p) || !p.Near(f)) Before[h] = f; // going from one place to another keeps the original
     }
-    static void Put(nint h, Box goal)
+    internal static void Later(Action a) => Work.Add(a);
+    /// <summary>The line beside a snapped window was dragged: it still counts as snapped, so "Put back" keeps working.</summary>
+    internal static void Sized(nint h) { if (Placed.ContainsKey(h)) Placed[h] = Win.Frame(h); }
+    internal static void Put(nint h, Box goal)
     {
         uint f = 0x14u | ((Win.GetWindowLong(h, -16) & 0x00040000) == 0 ? 1u : 0); // no z-order change, no activation; a fixed-size window is only moved
         for (int i = 0; i < 2; i++) // twice: on a display with another scale, Windows resizes the window after the first move

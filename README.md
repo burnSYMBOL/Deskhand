@@ -5,12 +5,16 @@ One small app for windows, scrolling, selected text and internet access. Two nat
 | | Mac | Windows |
 |---|---|---|
 | Swipe a title bar with two fingers: up fills the screen, left or right takes half, down puts it back | yes, the Dock stays visible | yes, up maximizes |
-| Keyboard shortcuts for halves, corners and thirds | yes | yes |
+| Keyboard shortcuts for halves, corners, thirds, fill and almost fill | yes (⌃⌥A almost fills) | yes (Ctrl Alt A almost maximizes) |
+| Drag the line between neighboring windows to size them together | yes, Option sizes just one | yes, Alt sizes just one |
 | Mouse wheel turns the usual way while the trackpad keeps its own direction | yes | finds and fixes mice set backward |
+| Pointer speed | only for mice, put back when Deskhand quits | Windows' own setting |
+| Smooth scrolling for wheels that move in steps (off until switched on) | yes | yes |
 | Bar next to selected text, with your own buttons | yes | yes |
 | Close and quit buttons in Mission Control | yes | Task View already has them |
 | Quit apps when their last window closes | yes | Windows apps already do |
 | Block apps from the internet | stays on when Deskhand is closed | Windows Firewall, stays when closed |
+| Live list of every connection: app, address, port, type, state | also speed and stopped tries | yes |
 
 ## Build
 
@@ -27,4 +31,6 @@ One small app for windows, scrolling, selected text and internet access. Two nat
 ## Limits
 
 - Mac blocking works by cutting an app's connections as they open. `--live net <test app> <log> hammer` proves it against an app that never stops trying: run `netoff` beside it for comparison. It can't stop programs that run as the system, and it may also cut an app's connections to this same Mac.
-- The Windows version has only been checked off-screen on a Mac. Swiping, the text bar and the firewall need a run on a real PC.
+- Pointer speed on the Mac uses a private macOS call and has not been tried with a real mouse.
+- "Names" in the connection list asks your own name server which name belongs to an address. It can be switched off.
+- The Windows version has only been checked off-screen on a Mac. Swiping, the shared line, smooth scrolling, the connection list, the text bar and the firewall need a run on a real PC.

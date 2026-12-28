@@ -154,13 +154,14 @@ static unsafe class Traffic
         lock (History) { History.RemoveAt(0); History.Add(speed); }
         _apps = next;
     }
-    delegate void Row(byte* r);
-    static void Table(uint family, int size, Row each)
+    internal delegate void Row(byte* r);
+    internal static void Table(uint family, int size, Row each, bool udp = false)
     {
-        uint n = 0; Win.GetExtendedTcpTable(null, ref n, false, family, 5, 0);
+        uint Ask(byte* p, ref uint n) => udp ? Win.GetExtendedUdpTable(p, ref n, false, family, 1, 0) : Win.GetExtendedTcpTable(p, ref n, false, family, 5, 0);
+        uint n = 0; Ask(null, ref n);
         if (n == 0) return;
         var b = new byte[n += 4096];
-        fixed (byte* p = b) { if (Win.GetExtendedTcpTable(p, ref n, false, family, 5, 0) != 0) return; int k = *(int*)p; for (int i = 0; i < k && 4 + (i + 1) * size <= b.Length; i++) each(p + 4 + i * size); }
+        fixed (byte* p = b) { if (Ask(p, ref n) != 0) return; int k = *(int*)p; for (int i = 0; i < k && 4 + (i + 1) * size <= b.Length; i++) each(p + 4 + i * size); }
     }
     public static AppRef Name(string path)
     {

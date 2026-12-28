@@ -3,12 +3,12 @@ import SwiftUI
 
 enum Spot: String, CaseIterable, Identifiable {
     case full, left, right, top, bottom, topLeft, topRight, bottomLeft, bottomRight
-    case leftThird, middleThird, rightThird, leftTwoThirds, rightTwoThirds, center, restore, nextScreen, pair, minimize
+    case almost, leftThird, middleThird, rightThird, leftTwoThirds, rightTwoThirds, center, restore, nextScreen, pair, minimize
     var id: String { rawValue }
 
     var label: String {
         switch self {
-        case .full: "Fill the screen"
+        case .full: "Fill the screen"; case .almost: "Almost fill"
         case .left: "Left half"; case .right: "Right half"; case .top: "Top half"; case .bottom: "Bottom half"
         case .topLeft: "Top left"; case .topRight: "Top right"; case .bottomLeft: "Bottom left"; case .bottomRight: "Bottom right"
         case .leftThird: "Left third"; case .middleThird: "Middle third"; case .rightThird: "Right third"
@@ -23,6 +23,7 @@ enum Spot: String, CaseIterable, Identifiable {
         let t = 1.0 / 3
         switch self {
         case .full: return CGRect(x: 0, y: 0, width: 1, height: 1)
+        case .almost: return CGRect(x: 0.05, y: 0.05, width: 0.9, height: 0.9)
         case .left: return CGRect(x: 0, y: 0, width: 0.5, height: 1)
         case .right: return CGRect(x: 0.5, y: 0, width: 0.5, height: 1)
         case .top: return CGRect(x: 0, y: 0, width: 1, height: 0.5)
@@ -144,6 +145,9 @@ final class Snapper {
         if before.count > 400 { before.removeAll(); placed.removeAll() }
         return got
     }
+
+    /// The line beside a snapped window was dragged: it still counts as snapped, so "Put back" keeps working.
+    func sized(_ id: CGWindowID, _ f: CGRect) { if placed[id] != nil { placed[id] = f } }
 
     private func close(_ a: CGRect, _ b: CGRect) -> Bool {
         abs(a.minX - b.minX) < 3 && abs(a.minY - b.minY) < 3 && abs(a.width - b.width) < 3 && abs(a.height - b.height) < 3

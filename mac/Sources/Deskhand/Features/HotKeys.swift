@@ -6,7 +6,7 @@ final class HotKeys {
     static let shared = HotKeys()
     struct Key { let spot: Spot; let code: Int; let label: String; var command = false }
     static let all: [Key] = [
-        .init(spot: .full, code: kVK_Return, label: "↩"),
+        .init(spot: .full, code: kVK_Return, label: "↩"), .init(spot: .almost, code: kVK_ANSI_A, label: "A"),
         .init(spot: .left, code: kVK_LeftArrow, label: "←"), .init(spot: .right, code: kVK_RightArrow, label: "→"),
         .init(spot: .top, code: kVK_UpArrow, label: "↑"), .init(spot: .bottom, code: kVK_DownArrow, label: "↓"),
         .init(spot: .topLeft, code: kVK_ANSI_U, label: "U"), .init(spot: .topRight, code: kVK_ANSI_I, label: "I"),

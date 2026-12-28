@@ -6,7 +6,7 @@ namespace Deskhand;
 /// <summary>The Windows functions Deskhand calls.</summary>
 static unsafe class Win
 {
-    public const int WM_INPUT = 0xFF, WM_HOTKEY = 0x312, WM_NCHITTEST = 0x84, WM_MOUSEWHEEL = 0x20A, WM_MOUSEHWHEEL = 0x20E, WM_LBUTTONDOWN = 0x201, WM_LBUTTONUP = 0x202, WM_RBUTTONDOWN = 0x204, WM_APP = 0x8000;
+    public const int WM_INPUT = 0xFF, WM_HOTKEY = 0x312, WM_NCHITTEST = 0x84, WM_MOUSEWHEEL = 0x20A, WM_MOUSEHWHEEL = 0x20E, WM_MOUSEMOVE = 0x200, WM_LBUTTONDOWN = 0x201, WM_LBUTTONUP = 0x202, WM_RBUTTONDOWN = 0x204, WM_APP = 0x8000;
     public delegate nint Proc(nint hwnd, uint msg, nint w, nint l);
     public delegate nint HookProc(int code, nint w, nint l);
     public delegate bool EnumProc(nint hwnd, nint l);
@@ -20,7 +20,8 @@ static unsafe class Win
     [StructLayout(LayoutKind.Sequential)] public struct CursorInfo { public int Size; public uint Flags; public nint Cursor; public Point Pt; }
     [StructLayout(LayoutKind.Sequential)] public struct Key { public ushort Vk, Scan; public uint Flags, Time; public nuint Extra; }
     // The real structure is a union whose biggest member is the mouse one: 40 bytes in all on 64-bit Windows.
-    [StructLayout(LayoutKind.Explicit, Size = 40)] public struct Input { [FieldOffset(0)] public uint Type; [FieldOffset(8)] public Key Key; }
+    [StructLayout(LayoutKind.Explicit, Size = 40)] public struct Input { [FieldOffset(0)] public uint Type; [FieldOffset(8)] public Key Key; [FieldOffset(8)] public MouseIn Mouse; }
+    [StructLayout(LayoutKind.Sequential)] public struct MouseIn { public int X, Y; public uint Data, Flags, Time; public nuint Extra; }
     [StructLayout(LayoutKind.Sequential)] public struct IconInfo { public int IsIcon; public uint X, Y; public nint Mask, Color; }
     [StructLayout(LayoutKind.Sequential)] public struct BitmapHeader { public int Size, Width, Height; public short Planes, Bits; public int Compression, ImageSize, XPels, YPels, Used, Important; }
 
@@ -78,6 +79,13 @@ static unsafe class Win
     [DllImport("dwmapi")] public static extern int DwmGetWindowAttribute(nint h, int a, out int r, int n);
 
     [DllImport("user32", SetLastError = true)] public static extern uint SendInput(uint n, Input[] i, int size);
+    public static void Wheel(int delta, uint kind) => SendInput(1, [new() { Type = 0, Mouse = new() { Data = (uint)delta, Flags = kind, Extra = Smooth.Mark } }], sizeof(Input));
+    [DllImport("user32", SetLastError = true)] public static extern bool SystemParametersInfoW(uint what, uint n, out int v, uint save);
+    [DllImport("user32", SetLastError = true)] public static extern bool SystemParametersInfoW(uint what, uint n, nint v, uint save);
+    [DllImport("winmm")] public static extern uint timeBeginPeriod(uint ms);
+    [DllImport("winmm")] public static extern uint timeEndPeriod(uint ms);
+    [DllImport("shcore")] public static extern int GetDpiForMonitor(nint m, int kind, out uint x, out uint y);
+    [DllImport("iphlpapi")] public static extern uint GetExtendedUdpTable(byte* t, ref uint size, bool order, uint af, int cls, uint res);
     [DllImport("user32")] public static extern short GetAsyncKeyState(int vk);
     [DllImport("user32")] public static extern bool OpenClipboard(nint h);
     [DllImport("user32")] public static extern bool CloseClipboard();

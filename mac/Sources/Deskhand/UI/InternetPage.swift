@@ -5,6 +5,7 @@ struct InternetPage: View {
     @ObservedObject var traffic = Traffic.shared
     @State private var find = ""
     @State private var tick = 0
+    @AppStorage("netList", store: Store.defaults) private var asList = false
     private let timer = Timer.publish(every: 1, on: .main, in: .common).autoconnect()
 
     private func isBlocked(_ a: AppRef) -> Bool { store.p.blocked.contains { $0.id == a.id } }
@@ -26,14 +27,15 @@ struct InternetPage: View {
         VStack(alignment: .leading, spacing: 14) {
             PageHead(page: .internet)
             if !store.p.netOn { Notice(symbol: "network", text: "Blocking is off. Every app can use the internet.") }
-            HStack(spacing: 14) {
+            Picker("Show", selection: $asList) { Text("Map").tag(false); Text("Connections").tag(true) }.pickerStyle(.segmented).labelsHidden().fixedSize()
+            if asList { LinkTable(links: traffic.links, flip: flip) } else { HStack(spacing: 14) {
                 VStack(spacing: 0) {
                     NetMap(apps: onMap, traffic: traffic.apps, blocked: store.p.netOn ? Set(store.p.blocked.map(\.id)) : [], history: traffic.history, flip: flip)
                     Speed(history: traffic.history).frame(height: 62)
                 }
                 .background(Color.scene).clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                 list.frame(width: 262)
-            }
+            } }
         }
         .padding(.horizontal, 24).padding(.top, 34).padding(.bottom, 20)
         .onAppear { if !Shots.on { traffic.start() } }.onDisappear { traffic.stop() }

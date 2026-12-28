@@ -3,6 +3,16 @@ import SwiftUI
 /// Pictures of every page, for checking the design without touching the real app.
 enum Shots {
     static var on = false
+    static func links(_ app: (String) -> AppRef) -> [Link] {
+        let sys = AppRef(name: "mDNSResponder", path: "/usr/sbin/mDNSResponder", bundleID: "")
+        let l: [(AppRef, Bool, String, String, String?, Int, Link.State, Double, Double)] = [
+            (app("/Applications/Safari.app"), true, "QUIC", "203.0.113.20", "edge-star.example.net", 443, .open, 210_000, 12_000), (app("/Applications/Safari.app"), true, "TCP", "198.51.100.7", "cdn.example.org", 443, .open, 0, 0),
+            (app("/System/Applications/Mail.app"), true, "TCP", "192.0.2.44", "imap.example.com", 993, .open, 1200, 800), (app("/System/Applications/App Store.app"), true, "TCP", "203.0.113.90", "downloads.example.com", 443, .open, 2_400_000, 40_000),
+            (app("/System/Applications/Music.app"), true, "TCP", "203.0.113.31", nil, 443, .open, 640_000, 9000), (app("/System/Applications/Chess.app"), true, "TCP", "198.51.100.61", "scores.example.net", 443, .stopped, 0, 0),
+            (app("/System/Applications/News.app"), true, "TCP", "2001:db8::8a2e:370:7334", nil, 443, .stopped, 0, 0), (app("/System/Applications/Photos.app"), true, "TCP", "203.0.113.14", nil, 443, .starting, 0, 0),
+            (app("/System/Applications/Maps.app"), true, "TCP", "198.51.100.3", "tiles.example.com", 443, .closed, 0, 0), (sys, false, "UDP", "224.0.0.251", nil, 5353, .open, 300, 0)]
+        return l.enumerated().map { i, x in var k = Link(id: "\(i)", app: x.0, part: "", pid: 1, mine: x.1, proto: x.2, local: "192.0.2.10:5\(1000 + i)", address: x.3, port: x.5); k.name = x.4; k.state = x.6; k.down = x.7; k.up = x.8; k.tries = x.6 == .stopped ? 4 : 0; return k }
+    }
     static func run(to dir: String) -> Never {
         on = true
         try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
@@ -12,7 +22,7 @@ enum Shots {
         s.p.blocked = ["/System/Applications/Chess.app", "/System/Applications/Stocks.app", "/System/Applications/News.app"].map(app)
         Live.shared.trusted = true
         let names = ["/System/Applications/Mail.app", "/System/Applications/Music.app", "/System/Applications/Messages.app", "/System/Applications/Maps.app", "/System/Applications/App Store.app", "/System/Applications/Photos.app", "/Applications/Safari.app", "/System/Applications/Podcasts.app"]
-        Traffic.shared.fake(names.enumerated().map { i, n in Traffic.App(ref: app(n), down: [1200, 640_000, 90, 0, 2_400_000, 30_000, 210_000, 0][i], up: [800, 9000, 300, 0, 40_000, 900_000, 12_000, 0][i], total: Double(1000 - i)) })
+        Traffic.shared.fake(names.enumerated().map { i, n in Traffic.App(ref: app(n), down: [1200, 640_000, 90, 0, 2_400_000, 30_000, 210_000, 0][i], up: [800, 9000, 300, 0, 40_000, 900_000, 12_000, 0][i], total: Double(1000 - i)) }, Self.links(app))
         func shoot<V: View>(_ v: V, _ name: String, _ size: CGSize, dark: Bool) {
             let w = NSWindow(contentRect: CGRect(origin: CGPoint(x: -5000, y: -5000), size: size), styleMask: [.borderless], backing: .buffered, defer: false)
             w.appearance = NSAppearance(named: dark ? .darkAqua : .aqua); w.isReleasedWhenClosed = false
@@ -30,6 +40,7 @@ enum Shots {
         s.p.welcomed = true
         for (i, p) in Page.allCases.enumerated() { Nav.shared.page = p; shoot(RootView(), "\(i + 1)-\(p.rawValue)", size, dark: i % 2 == 1) }
         Nav.shared.page = .internet; shoot(RootView(), "internet-light", size, dark: false)
+        Store.defaults.set(true, forKey: "netList"); shoot(RootView(), "connections-light", size, dark: false); shoot(RootView(), "connections-dark", size, dark: true); Store.defaults.set(false, forKey: "netList")
         shoot(ButtonEditor(b: BarButton(kind: .url, name: "YouTube", symbol: "play.rectangle", value: "https://www.youtube.com/results?search_query={text}", custom: true)), "editor", CGSize(width: 460, height: 380), dark: false)
         exit(0)
     }

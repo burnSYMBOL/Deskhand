@@ -2,7 +2,7 @@ import AppKit
 import CPriv
 
 /// The one place that sees mouse and scroll events before other apps do. Runs on its own thread.
-/// It handles: swiping on title bars, dragging windows to edges, un-reversing the mouse wheel, and clicks in Mission Control.
+/// It handles: swiping on title bars, dragging windows to edges, dragging the line between windows, the mouse wheel, and clicks in Mission Control.
 final class Taps {
     static let shared = Taps()
     private var tap: CFMachPort?
@@ -34,16 +34,20 @@ final class Taps {
             if let tap { CGEvent.tapEnable(tap: tap, enable: true) }
             return pass
         case .scrollWheel:
-            return Swipes.shared.scroll(e) || Wheel.shared.scroll(e) ? nil : pass
+            if Smooth.isOurs(e) { return pass }
+            return Swipes.shared.scroll(e) || Wheel.shared.scroll(e) || Smooth.shared.scroll(e) ? nil : pass
         case .mouseMoved:
-            MissionControl.shared.moved(e.location)
+            MissionControl.shared.moved(e.location); SeamDrag.shared.moved(e.location)
         case .leftMouseDown:
             if MissionControl.shared.down(e.location, alt: e.flags.contains(.maskAlternate)) { return nil }
+            Smooth.shared.stop()
+            if SeamDrag.shared.down(e.location, alone: e.flags.contains(.maskAlternate)) { return nil }
             EdgeDrag.shared.down(e.location)
         case .leftMouseDragged:
+            if SeamDrag.shared.dragged(e.location) { return nil }
             EdgeDrag.shared.dragged(e.location)
         case .leftMouseUp:
-            if MissionControl.shared.up() { return nil }
+            if MissionControl.shared.up() || SeamDrag.shared.up() { return nil }
             EdgeDrag.shared.up(e.location)
         default: break
         }

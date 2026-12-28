@@ -74,11 +74,14 @@ struct Prefs: Codable, Equatable {
     var dragOn = true
     var hotkeysOn = true
     var pickerOn = true
+    var seamOn = true
     var gap = 6.0
     var downMinimizes = false
     // Mouse
     var mouseOn = true
     var magicMouse = true
+    var smoothOn = false
+    var pointerSpeed = 1.0 // times what macOS would do
     // Text bar
     var barOn = true
     var barKeyboard = false
@@ -95,6 +98,7 @@ struct Prefs: Codable, Equatable {
     var quitOnly: [AppRef] = []
     // Internet
     var netOn = true
+    var netNames = true // look up names for addresses in the list of connections
     var netStays = true // keep blocking while Deskhand is closed
     var blocked: [AppRef] = []
     // General

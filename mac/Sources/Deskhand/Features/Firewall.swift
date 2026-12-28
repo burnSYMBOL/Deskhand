@@ -110,7 +110,9 @@ final class Firewall {
             guard let id else { continue }
             if targets[pid] == nil { targets[pid] = Target(app: id); known.insert(pid) }
             if let a = d["remoteAddress"] as? Data, Self.isLoopback(a) { continue }
-            cut(pid, id, count: (d["provider"] as? String ?? "").hasPrefix("TCP"))
+            let tcp = (d["provider"] as? String ?? "").hasPrefix("TCP")
+            cut(pid, id, count: tcp)
+            if let a = d["remoteAddress"] as? Data, let (host, port) = Links.read(a), port != 0 { DispatchQueue.main.async { Traffic.shared.stopped(pid, tcp ? "TCP" : "UDP", host, port) } }
         }
     }
 
@@ -135,7 +137,7 @@ final class Firewall {
     }
 }
 
-/// How much every app is sending and receiving, from Apple's own `nettop`. Only runs while its page is open.
+/// Every connection, and how much every app is sending and receiving, from Apple's own `nettop`. Only runs while its page is open.
 final class Traffic: ObservableObject {
     static let shared = Traffic()
     struct App: Identifiable { let ref: AppRef; var down = 0.0, up = 0.0, total = 0.0, seen = Date(); var id: String { ref.id } }
@@ -143,17 +145,19 @@ final class Traffic: ObservableObject {
     @Published private(set) var history: [(down: Double, up: Double)] = Array(repeating: (0, 0), count: 60)
     private var task: Process?
     private var buffer = Data()
-    private var last: [String: (Double, Double)] = [:]
     private var owner: [pid_t: AppRef] = [:]
     private var round: [String: (AppRef, Double, Double)] = [:]
     private var rounds = 0
+    /// Every connection there is, plus those that ended or were stopped in the last few seconds.
+    @Published private(set) var links: [Link] = []
+    private var found: [String: Link] = [:], bytes: [String: (Double, Double)] = [:], who: [pid_t: Owner] = [:], current: (pid: pid_t, name: String)?
 
     func start() {
         guard task == nil else { return }
-        last = [:]; rounds = 0; buffer = Data(); owner = [:]; round = [:]
+        rounds = 0; buffer = Data(); owner = [:]; round = [:]; found = [:]; bytes = [:]; who = [:]; current = nil
         let t = Process(), out = Pipe()
         t.executableURL = URL(fileURLWithPath: "/usr/bin/nettop")
-        t.arguments = ["-P", "-L", "0", "-s", "1", "-x", "-n", "-t", "external", "-J", "bytes_in,bytes_out"]
+        t.arguments = ["-L", "0", "-s", "1", "-x", "-n", "-J", "state,bytes_in,bytes_out"]
         t.standardOutput = out; t.standardError = FileHandle.nullDevice; t.standardInput = FileHandle.nullDevice
         out.fileHandleForReading.readabilityHandler = { [weak self] h in
             let d = h.availableData
@@ -171,23 +175,55 @@ final class Traffic: ObservableObject {
             buffer.removeSubrange(buffer.startIndex...i)
             // Each round starts with a line of column names.
             if line.hasPrefix(",") || line.hasPrefix("time") { finish(); continue }
-            if let r = Self.parse(line) { add(r) }
+            if let r = Links.parse(line) { add(r) } else if let r = Self.parse(line) { current = (r.pid, String(r.key[..<r.key.lastIndex(of: ".")!])) }
         }
     }
-    /// "Google Chrome H.812,5120,900," -> (812, 5120, 900)
+    /// "Google Chrome H.812,,5120,900," -> (812, 5120, 900)
     static func parse(_ line: String) -> (key: String, pid: pid_t, down: Double, up: Double)? {
         let c = line.split(separator: ",", omittingEmptySubsequences: false)
-        guard c.count >= 3, let dot = c[0].lastIndex(of: "."), let pid = pid_t(c[0][c[0].index(after: dot)...]), let a = Double(c[1]), let b = Double(c[2]) else { return nil }
+        guard c.count >= 4, !c[0].contains("<->"), let dot = c[0].lastIndex(of: "."), let pid = pid_t(c[0][c[0].index(after: dot)...]), let a = Double(c[2]), let b = Double(c[3]) else { return nil }
         return (String(c[0]), pid, a, b)
     }
-    private func add(_ r: (key: String, pid: pid_t, down: Double, up: Double)) {
-        let old = last[r.key]
-        last[r.key] = (r.down, r.up)
-        guard let ref = app(r.pid) else { return }
-        let d = old.map { max(0, r.down - $0.0) } ?? 0, u = old.map { max(0, r.up - $0.1) } ?? 0
-        let sum = round[ref.id] ?? (ref, 0, 0)
-        round[ref.id] = (ref, sum.1 + d, sum.2 + u)
+    private func owner(_ pid: pid_t, _ name: String) -> Owner {
+        if let o = who[pid] { return o }
+        let o = Owner.of(pid, name: name); who[pid] = o
+        return o
     }
+    /// One connection of the program whose line came before it.
+    private func add(_ r: Links.Row) {
+        guard let c = current, !r.inside else { return }
+        let id = "\(c.pid) \(r.proto) \(r.local) \(r.address) \(r.port)", old = bytes[id], o = owner(c.pid, c.name)
+        bytes[id] = (r.down, r.up)
+        var l = found[id] ?? Link(id: id, app: o.app, part: o.part, pid: c.pid, mine: o.mine, proto: r.proto, local: r.local, address: r.address, port: r.port)
+        l.state = Links.state(r); l.seen = Date(); l.total = r.down + r.up
+        // Something that wasn't there a second ago started from nothing; on the first look nobody knows.
+        let from = old ?? (rounds == 0 ? (r.down, r.up) : (0, 0)); l.down = max(0, r.down - from.0); l.up = max(0, r.up - from.1)
+        if l.state != .waiting || l.rate > 0, let ref = app(c.pid) { let sum = round[ref.id] ?? (ref, 0, 0); round[ref.id] = (ref, sum.1 + l.down, sum.2 + l.up) }
+        found[id] = l
+    }
+    /// A blocked app tried to connect. The same try to the same place is one line with a count.
+    func stopped(_ pid: pid_t, _ proto: String, _ host: String, _ port: Int) {
+        guard task != nil else { return }
+        let o = owner(pid, ""), id = "stopped \(o.app.id) \(proto) \(host) \(port)"
+        var l = found[id] ?? Link(id: id, app: o.app, part: o.part, pid: pid, mine: o.mine, proto: proto, local: "", address: host, port: port)
+        l.state = .stopped; l.tries += 1; l.seen = Date()
+        found[id] = l
+    }
+    private func listLinks() {
+        let p = Store.shared.now, off = p.netOn ? Set(p.blocked.map(\.id)) : [], now = Date()
+        for (id, var l) in found {
+            let age = now.timeIntervalSince(l.seen)
+            if age > (l.state == .stopped && id.hasPrefix("stopped") ? 60 : 8) { found[id] = nil; bytes[id] = nil; continue }
+            if !id.hasPrefix("stopped") {
+                if age > 1.6 { l.state = .closed; l.down = 0; l.up = 0 }
+                if off.contains(l.app.id), l.state != .waiting { l.state = .stopped; l.down = 0; l.up = 0 }
+            }
+            l.name = HostNames.shared.name(l.address)
+            found[id] = l
+        }
+        links = Array(found.values)
+    }
+
     private func app(_ pid: pid_t) -> AppRef? {
         if let r = owner[pid] { return r }
         for p in [dh_responsible(pid), pid] {
@@ -201,6 +237,7 @@ final class Traffic: ObservableObject {
         return nil
     }
     private func finish() {
+        listLinks()
         guard !round.isEmpty else { return }
         rounds += 1
         var next = apps
@@ -214,7 +251,7 @@ final class Traffic: ObservableObject {
         history.removeFirst()
         history.append((round.values.reduce(0) { $0 + $1.1 }, round.values.reduce(0) { $0 + $1.2 }))
         round = [:]
-        if rounds % 30 == 0 { owner = [:] }
+        if rounds % 30 == 0 { owner = [:]; who = [:] }
     }
     static func rate(_ b: Double) -> String {
         if b < 1 { return "0 KB/s" }
@@ -222,7 +259,8 @@ final class Traffic: ObservableObject {
         return String(format: "%.1f MB/s", b / 1_000_000)
     }
     /// Made-up numbers for pictures of the page.
-    func fake(_ a: [App]) {
+    func fake(_ a: [App], _ l: [Link]) {
+        links = l
         apps = Dictionary(uniqueKeysWithValues: a.map { ($0.id, $0) })
         history = (0..<60).map { i in let x = Double(i); return (700_000 + 600_000 * sin(x / 6) * cos(x / 13), 160_000 + 120_000 * cos(x / 4)) }
     }

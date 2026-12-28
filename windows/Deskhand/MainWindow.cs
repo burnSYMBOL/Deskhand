@@ -13,19 +13,19 @@ namespace Deskhand;
 public sealed class MainWindow : Window
 {
     internal static readonly (string Name, Func<Prefs, bool> Get, Action<Prefs, bool> Set)[] Features =
-        [("Windows", p => p.SnapOn, (p, v) => p.SnapOn = v), ("Mouse wheel", p => p.MouseOn, (p, v) => p.MouseOn = v), ("Text bar", p => p.BarOn, (p, v) => p.BarOn = v), ("Internet", p => p.NetOn, (p, v) => p.NetOn = v)];
-    static readonly (string Name, string Icon)[] Pages = [("Overview", "grid"), ("Windows", "columns"), ("Mouse wheel", "mouse"), ("Text bar", "cursor"), ("Internet", "globe"), ("General", "gear")];
+        [("Windows", p => p.SnapOn, (p, v) => p.SnapOn = v), ("Mouse", p => p.MouseOn, (p, v) => p.MouseOn = v), ("Text bar", p => p.BarOn, (p, v) => p.BarOn = v), ("Internet", p => p.NetOn, (p, v) => p.NetOn = v)];
+    static readonly (string Name, string Icon)[] Pages = [("Overview", "grid"), ("Windows", "columns"), ("Mouse", "mouse"), ("Text bar", "cursor"), ("Internet", "globe"), ("General", "gear")];
     string _page = "Overview"; double _scroll; string? _netTrouble; bool _netBusy; readonly DispatcherTimer _tick;
-    NetMap? _map; SpeedChart? _speed; TextBlock? _downText, _upText; StackPanel? _netList; string _find = ""; int _reversed; bool _stale; bool _fwOff;
+    NetMap? _map; LinkList? _links; TextBlock? _linkCount; SpeedChart? _speed; TextBlock? _downText, _upText; StackPanel? _netList; string _find = ""; int _reversed; bool _stale, _looking; bool _fwOff;
 
     public MainWindow()
     {
         Title = "Deskhand"; Width = 1000; Height = 720; MinWidth = 860; MinHeight = 580; WindowStartupLocation = WindowStartupLocation.CenterScreen;
         try { Icon = new WindowIcon(AssetLoader.Open(new Uri("avares://Deskhand/app.ico"))); } catch { }
-        _tick = new() { Interval = TimeSpan.FromSeconds(1) }; _tick.Tick += async (_, _) => { if (_page == "Internet" && WindowState != WindowState.Minimized && OperatingSystem.IsWindows()) { try { await Task.Run(Traffic.Look); } catch (Exception e) { Program.Log("Connections: " + e.Message); _tick.Stop(); } FillNet(); } };
+        _tick = new() { Interval = TimeSpan.FromSeconds(1) }; _tick.Tick += async (_, _) => { if (!_looking && _page == "Internet" && WindowState != WindowState.Minimized && OperatingSystem.IsWindows()) { _looking = true; try { await Task.Run(() => { if (Prefs.Now.NetList) Links.Look(); else Traffic.Look(); }); } catch (Exception e) { Program.Log("Connections: " + e.Message); _tick.Stop(); } finally { _looking = false; } FillNet(); } };
         ActualThemeVariantChanged += (_, _) => Refresh();
         Opened += (_, _) => { Refresh(); if (!Program.Headless) _tick.Start(); }; Closed += (_, _) => _tick.Stop();
-        Activated += (_, _) => { if (_page == "Mouse wheel") Refresh(); }; // back from Windows' settings
+        Activated += (_, _) => { if (_page == "Mouse") Refresh(); }; // back from Windows' settings
         Refresh();
     }
     public void Go(string page) { _page = page; _scroll = 0; Refresh(); }
@@ -33,9 +33,9 @@ public sealed class MainWindow : Window
     public void Refresh()
     {
         Ui.Dark = ActualThemeVariant == ThemeVariant.Dark; Background = Ui.B(Ui.Page);
-        _map = null; _speed = null; _netList = null;
+        _map = null; _links = null; _speed = null; _netList = null;
         if (!Prefs.Now.Welcomed) { Content = Welcome(); return; }
-        Control body = _page switch { "Windows" => WindowsPage(), "Mouse wheel" => MousePage(), "Text bar" => TextPage(), "Internet" => NetPage(), "General" => GeneralPage(), _ => Overview() };
+        Control body = _page switch { "Windows" => WindowsPage(), "Mouse" => MousePage(), "Text bar" => TextPage(), "Internet" => NetPage(), "General" => GeneralPage(), _ => Overview() };
         if (_page != "Internet")
         {
             var s = new ScrollViewer { Content = new Border { Child = body, MaxWidth = 820, Padding = new(28, 24, 28, 28) } };
@@ -85,9 +85,9 @@ public sealed class MainWindow : Window
         foreach (var f in Features)
         {
             bool on = f.Get(Prefs.Now); var P = Prefs.Now;
-            Control art = f.Name switch { "Windows" => new DeskScene(false) { Margin = new(16) }, "Mouse wheel" => WheelArt(), "Text bar" => BarArt(), _ => P.Blocked.Count == 0 ? Ui.Icon("globe", 54, Ui.B(Ui.Brand), 1.2).Mid() : IconsArt(P.Blocked) };
+            Control art = f.Name switch { "Windows" => new DeskScene(false) { Margin = new(16) }, "Mouse" => WheelArt(), "Text bar" => BarArt(), _ => P.Blocked.Count == 0 ? Ui.Icon("globe", 54, Ui.B(Ui.Brand), 1.2).Mid() : IconsArt(P.Blocked) };
             art.Opacity = on ? 1 : .35;
-            string status = !on ? "Off" : f.Name switch { "Windows" => string.Join(", ", new[] { P.SwipeOn ? "Swipe" : null, P.HotkeysOn ? "keyboard" : null }.OfType<string>()), "Mouse wheel" => "Wheel turns the usual way", "Text bar" => P.Buttons.Count(b => b.On) + " buttons", _ => P.Blocked.Count == 0 ? "Nothing blocked" : P.Blocked.Count + " blocked" };
+            string status = !on ? "Off" : f.Name switch { "Windows" => string.Join(", ", new[] { P.SwipeOn ? "Swipe" : null, P.HotkeysOn ? "keyboard" : null }.OfType<string>()), "Mouse" => "Wheel turns the usual way", "Text bar" => P.Buttons.Count(b => b.On) + " buttons", _ => P.Blocked.Count == 0 ? "Nothing blocked" : P.Blocked.Count + " blocked" };
             var pic = Ui.Plain(new Border { Background = Ui.B(Ui.Scene), Height = 170, Child = art }, "Open " + f.Name, () => Go(f.Name)); pic.HorizontalContentAlignment = HorizontalAlignment.Stretch; pic.HorizontalAlignment = HorizontalAlignment.Stretch;
             var tile = Ui.Box(Ui.Col(0, pic, new Border { Padding = new(16, 13), Child = Ui.Split(Ui.Col(2, Ui.T(f.Name, 14, FontWeight.SemiBold), Ui.Note(status)), Ui.Switch(f.Name, on, v => Feature(f, v))) }));
             Grid.SetColumn(tile, i % 2 * 2); Grid.SetRow(tile, i / 2 * 2); g.Children.Add(tile); i++;
@@ -129,6 +129,7 @@ public sealed class MainWindow : Window
             Ui.CardOf(Ui.Option("Swipe on title bars", null, P.SwipeOn, v => Set(p => p.SwipeOn = v)),
                 Ui.Line2("Swiping down", null, Ui.Pick("Swiping down", ["Puts it back", "Minimizes it"], P.DownMinimizes ? 1 : 0, n => Set(p => p.DownMinimizes = n == 1, true))),
                 Ui.Option("The mouse wheel works on title bars too", "Up maximizes, down puts it back", P.WheelOnBar, v => Set(p => p.WheelOnBar = v)),
+                Ui.Option("Resize neighbors together", "Drag the line between two windows. Hold Alt to size just one", P.SeamOn, v => Set(p => p.SeamOn = v)),
                 Ui.Option("Offer a window for the other half", "After one window takes a half, pick what goes beside it", P.PickerOn, v => Set(p => p.PickerOn = v)),
                 Ui.Line2("Space around windows", null, Ui.Row(8, gap, gapText))),
             Ui.Box(Ui.Col(0, Ui.Option("Keyboard shortcuts", null, P.HotkeysOn, v => Set(p => p.HotkeysOn = v)), keys)),
@@ -138,11 +139,14 @@ public sealed class MainWindow : Window
 
     Control MousePage()
     {
-        var all = Ui.Col(16, Head("Mouse wheel", "A mouse wheel turns the usual way, whatever your touchpad does."), Ui.Stage(WheelArt(), 180));
-        if (!Program.Headless) Task.Run(Wheel.Reversed).ContinueWith(t => Dispatcher.UIThread.Post(() => { if (t.Result != _reversed) { _reversed = t.Result; if (_page == "Mouse wheel") Refresh(); } }));
+        var all = Ui.Col(16, Head("Mouse", "A mouse wheel turns the usual way, whatever your touchpad does."), Ui.Stage(WheelArt(), 180));
+        if (!Program.Headless) Task.Run(Wheel.Reversed).ContinueWith(t => Dispatcher.UIThread.Post(() => { if (t.Result != _reversed) { _reversed = t.Result; if (_page == "Mouse") Refresh(); } }));
         if (Wheel.AllReversed && Prefs.Now.MouseOn) all.Children.Add(Ui.Notice("alert", "Windows is set to scroll every mouse backward. Under Scrolling direction, choose “Down motion scrolls down”.", Ui.Warn, "Open settings", () => Launch("ms-settings:mousetouchpad")));
         else if (_reversed > 0 && Prefs.Now.MouseOn) all.Children.Add(Ui.Notice("alert", _reversed == 1 ? "One mouse on this PC is set to scroll backward." : $"{_reversed} mice on this PC are set to scroll backward.", Ui.Warn, "Fix it", async () => { if (await Wheel.AskFix()) { _reversed = 0; Refresh(); } }));
         else all.Children.Add(Ui.Notice("info", "Every mouse on this PC already turns the usual way.", Ui.Brand));
+        int now = Pointer.Speed; var fast = Ui.T(now == 10 ? "Normal" : now.ToString(), 12, c: Ui.B(Ui.Soft)); fast.Width = 52; var slide = new Slider { Minimum = 1, Maximum = 20, TickFrequency = 1, IsSnapToTickEnabled = true, Value = now, Width = 190 }; AutomationProperties.SetName(slide, "Pointer speed");
+        slide.ValueChanged += (_, _) => { int v = (int)Math.Round(slide.Value); fast.Text = v == 10 ? "Normal" : v.ToString(); Pointer.Speed = v; };
+        all.Children.Add(Ui.CardOf(Ui.Line2("Pointer speed", "The same setting as in Windows, so it stays when Deskhand is closed", Ui.Row(10, slide, fast)), Ui.Option("Smooth scrolling", "The page glides instead of jumping with each step of the wheel", Prefs.Now.SmoothOn, v => Set(p => p.SmoothOn = v))));
         all.Children.Add(Ui.CardOf(Ui.Line2("Touchpad direction", "Windows keeps this apart from the mouse, under Scroll & zoom", Ui.Push("Open touchpad settings", () => Launch("ms-settings:devices-touchpad")))));
         all.Children.Add(Ui.Note("After a fix, unplug the mouse and plug it back in, or turn its Bluetooth off and on."));
         return all;
@@ -227,13 +231,17 @@ public sealed class MainWindow : Window
     }
     Control NetPage()
     {
-        var P = Prefs.Now; var top = Ui.Col(12, Head("Internet", "Click an app to cut it off. Click again to let it back on."));
+        var P = Prefs.Now; var top = Ui.Col(12, Head("Internet", "See what's online. Cut an app off, or let it back on."));
         if (_netTrouble != null) top.Children.Add(Ui.Notice("alert", _netTrouble, Ui.Warn));
         else if (_fwOff && P.NetOn && P.Blocked.Count > 0) top.Children.Add(Ui.Notice("alert", "Windows Firewall is off, so nothing is really blocked.", Ui.Warn, "Open settings", () => Launch("windowsdefender://network/")));
         else if (_stale) top.Children.Add(Ui.Notice("info", "A blocked app was updated, so its block needs renewing.", Ui.Warn, "Renew", () => _ = ApplyNet(null)));
         else if (!P.NetOn) top.Children.Add(Ui.Notice("globe", "Blocking is off. Every app can use the internet.", Ui.Warn));
         else if (P.Blocked.Count == 0) top.Children.Add(Ui.Notice("info", "Windows asks for permission the first time you block an app. Blocks stay in place even when Deskhand is closed.", Ui.Brand));
         if (!Program.Headless && OperatingSystem.IsWindows()) Task.Run(() => (!Net.FirewallOn, Net.Active() is { } have && !have.SetEquals(Net.Wanted(Prefs.Now).Select(r => r.Path)))).ContinueWith(t => Dispatcher.UIThread.Post(() => { if (t.IsCompletedSuccessfully && !_netBusy && (_fwOff, _stale) != t.Result) { (_fwOff, _stale) = t.Result; if (_page == "Internet") Refresh(); } }));
+        var views = Ui.Row(0); foreach (var (t, asList) in new[] { ("Map", false), ("Connections", true) })
+        { bool at = P.NetList == asList; var v = Ui.Plain(Ui.T(t, 12.5, at ? FontWeight.SemiBold : FontWeight.Normal, at ? Brushes.White : Ui.B(Ui.Text)), "Show " + t.ToLower(), () => Set(p => p.NetList = asList, true)); v.Height = 30; v.Padding = new(16, 0); v.CornerRadius = new(6); v.Background = at ? Ui.B(Ui.Deep) : Brushes.Transparent; views.Children.Add(v); }
+        top.Children.Add(new Border { Background = Ui.B(Ui.Line, .6), CornerRadius = new(6), HorizontalAlignment = HorizontalAlignment.Left, Child = views });
+        if (P.NetList) return LinksView(top);
         _map = new NetMap(Flip); _speed = new SpeedChart { Height = 48 }; _downText = Ui.T("", 11.5, FontWeight.Medium, Ui.B(Ui.Brand)); _upText = Ui.T("", 11.5, FontWeight.Medium, Ui.B(Ui.Warn));
         var labels = Ui.Row(14, _downText, _upText); labels.Margin = new(14, 0, 0, 2);
         var left = new Grid { RowDefinitions = new("*,Auto,Auto") }; left.Children.Add(_map); Grid.SetRow(labels, 1); left.Children.Add(labels); Grid.SetRow(_speed, 2); left.Children.Add(_speed);
@@ -246,9 +254,23 @@ public sealed class MainWindow : Window
         FillNet();
         return all;
     }
+    Control LinksView(Control top)
+    {
+        _links = new LinkList(Flip) { Find = _find }; _linkCount = Ui.T("", 12, c: Ui.B(Ui.Soft)); _links.Filled += () => _linkCount.Text = _links.Count == 1 ? "1 connection" : _links.Count + " connections";
+        var find = new TextBox { Text = _find, PlaceholderText = "Find an app, address or port", BorderThickness = new(0), Background = Brushes.Transparent, FontSize = 13 }; AutomationProperties.SetName(find, "Find a connection"); find.TextChanged += (_, _) => { _find = _links.Find = find.Text ?? ""; _links.Fill(); };
+        Control Tick(string name, string tip, bool on, Action<Prefs, bool> set) { var s = Ui.Switch(name, on, v => { Set(p => set(p, v)); _links.Fill(); }, .8); var r = Ui.Row(7, Ui.T(name, 12.5), s); ToolTip.SetTip(r, tip); return r; }
+        var bar = new Grid { ColumnDefinitions = new("Auto,*,Auto"), Margin = new(14, 4) }; bar.Children.Add(Ui.Icon("search", 14, Ui.B(Ui.Soft))); Grid.SetColumn(find, 1); bar.Children.Add(find);
+        var right = Ui.Row(16, _linkCount, Tick("Names", "Asks your name server which name belongs to each address", Prefs.Now.NetNames, (p, v) => p.NetNames = v), Tick("Waiting ports", "Also shows ports that programs keep open for others to connect to", Prefs.Now.NetWaiting, (p, v) => p.NetWaiting = v)); Grid.SetColumn(right, 2); bar.Children.Add(right);
+        var box = new DockPanel(); var strip = new Border { Child = bar, BorderBrush = Ui.B(Ui.Line), BorderThickness = new(0, 0, 0, 1) }; DockPanel.SetDock(strip, Dock.Top); box.Children.Add(strip); box.Children.Add(_links);
+        var card = Ui.Box(box); card.Margin = new(0, 14, 0, 0); Grid.SetRow(card, 1);
+        var all = new Grid { RowDefinitions = new("Auto,*"), Margin = new(24, 24, 24, 20) }; all.Children.Add(top); all.Children.Add(card);
+        _links.Fill();
+        return all;
+    }
     List<AppRef> _running = []; long _ranAt = -99999; string _shown = "";
     void FillNet()
     {
+        _links?.Fill();
         if (_map == null || _netList == null) return;
         var P = Prefs.Now; var seen = Traffic.Apps;
         var map = P.Blocked.Concat(seen.Values.Where(e => !Off(e.App)).OrderByDescending(e => e.Total).Select(e => e.App)).Take(18).OrderBy(a => a.Name, StringComparer.CurrentCultureIgnoreCase);

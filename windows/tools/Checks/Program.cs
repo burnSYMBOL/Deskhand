@@ -44,12 +44,36 @@ foreach (var (exe, want) in new (string, string?)[] {
 var old = Prefs.Parse("""{"Gap":12,"NetOn":false,"Buttons":[{"Id":"copy","Kind":"Copy","Name":"Copy","On":false}]}"""); Ok(old is { Gap: 12, NetOn: false, BarOn: true } && old.Buttons.Count == BarButton.BuiltIn().Count && !old.Buttons[0].On, "old settings keep working");
 Ok(System.Runtime.InteropServices.Marshal.SizeOf<Win.Input>() == 40, "key input is the size Windows expects");
 
+// ---- The line between two windows ----
+{
+    Seam.Win W(int id, int x, int y, int w, int h, bool covers = false) => new(id, new(x, y, x + w, y + h), covers);
+    string Ids2(List<Seam.Win> l) => string.Join(",", l.Select(x => x.Id)); Seam.Win left = W(1, 6, 6, 951, 1020), right = W(2, 963, 6, 951, 1020);
+    var s = Seam.Find(960, 500, [left, right], 6); Ok(s is { Upright: true } && Ids2(s.First) == "1" && Ids2(s.Second) == "2", "the line between two halves is found");
+    Ok(Seam.Find(700, 500, [left, right], 6) == null && Seam.Find(960, 9, [left, right], 6) == null, "not inside a window or at a corner"); Ok(Seam.Find(960, 500, [W(9, 700, 300, 400, 400), left, right], 6) == null && Seam.Find(960, 500, [W(9, 900, 490, 100, 40, true), left, right], 6) == null, "something lying over the line keeps the click");
+    Ok(Seam.Find(960, 500, [left, W(2, 963, 300, 600, 300)], 6) == null && Seam.Find(960, 500, [left, W(2, 1000, 6, 900, 1020)], 6) == null, "windows that only happen to be close are not neighbors");
+    List<Seam.Win> three = [left, W(2, 963, 6, 951, 507), W(3, 963, 519, 951, 507)]; Ok(Seam.Find(960, 200, three, 6) is { } t && Ids2(t.Second) == "2,3", "two stacked windows move together"); Ok(Seam.Find(1400, 516, three, 6) is { Upright: false } u && Ids2(u.First) == "2" && Ids2(u.Second) == "3" && u.Moved(three[2].Frame, false, -40).Top == 479, "a line that runs sideways");
+    Ok(s!.Moved(left.Frame, true, 100) == new Box(6, 6, 1057, 1026) && s.Moved(right.Frame, false, 100) == new Box(1063, 6, 1914, 1026), "the space between stays the same"); Ok(Seam.Limit(-900, [(951, 300)], [(951, 120)]) == -651 && Seam.Limit(900, [(951, 300)], [(951, 120), (951, 400)]) == 551 && Seam.Limit(30, [(951, 300)], [(951, 120)]) == 30, "no window gets smaller than it can");
+    Ok(Spot.Almost.In(area, 0) is { } al && al.Left == 96 && al.Right == 1824 && Math.Abs(al.Top - 52) <= 1, "almost maximize is centered"); Ok(Input.Shortcuts.DistinctBy(k => (k.Key, k.Shift)).Count() == Input.Shortcuts.Length, "every shortcut is different");
+    var g = new Glide(); int sum = 0, steps = 0; g.Add(240); while (g.Moving && steps < 500) { sum += g.Step(.008); steps++; } Ok(sum == 240 && steps is > 20 and < 120, $"a glide covers the whole distance: {sum} in {steps}"); g = new(); g.Add(120); g.Step(.008); g.Add(-120); sum = 0; while (g.Moving) sum += g.Step(.008); Ok(sum == -120, "turning back takes over at once: " + sum);
+}
+// ---- Connections, from rows laid out the way Windows does ----
+unsafe
+{
+    byte* t4 = stackalloc byte[24]; new Span<byte>(t4, 24).Clear(); *(uint*)t4 = 5; t4[4] = 10; t4[7] = 2; t4[8] = 0xC8; t4[12] = 8; t4[13] = 8; t4[14] = 4; t4[15] = 4; t4[16] = 1; t4[17] = 187; *(uint*)(t4 + 20) = 77; var a = Links.Tcp4(t4, 0); Ok(a.Address.ToString() == "8.8.4.4" && a.Port == 443 && a.PortText == "443 HTTPS" && a.Local == "10.0.0.2:51200" && a.Pid == 77 && a.State == LinkState.Open, "a version 4 row: " + a);
+    byte* t6 = stackalloc byte[56]; new Span<byte>(t6, 56).Clear(); t6[24] = 0x20; t6[25] = 1; t6[39] = 9; t6[45] = 80; *(uint*)(t6 + 48) = 3; *(uint*)(t6 + 52) = 78; a = Links.Tcp6(t6, 0); Ok(a.Address.ToString() == "2001::9" && a.Port == 80 && a.State == LinkState.Connecting && a.Pid == 78, "a version 6 row: " + a);
+    byte* u4 = stackalloc byte[12]; new Span<byte>(u4, 12).Clear(); u4[4] = 0x14; u4[5] = 0xE9; *(uint*)(u4 + 8) = 79; a = Links.Udp4(u4, 0); Ok(a.Port == 5353 && a.State == LinkState.Waiting && a.Where == "Anyone" && a.Pid == 79, "a waiting port: " + a);
+}
+
 // ---- The window ----
 Prefs.File = Path.Combine(dir, "settings.json"); File.Delete(Prefs.File); Deskhand.Program.Headless = true;
 AppBuilder.Configure<App>().UseSkia().UseHeadless(new AvaloniaHeadlessPlatformOptions { UseHeadlessDrawing = false }).WithInterFont().SetupWithoutStarting();
 AppRef A(string name, string p) => new(name, p);
 var chrome = A("Google Chrome", @"C:\Program Files\Google\Chrome\Application\chrome.exe"); var ps = A("Adobe Photoshop", @"C:\Program Files\Adobe\Photoshop\Photoshop.exe"); var note = A("Notepad", @"C:\Windows\notepad.exe");
 Traffic.Fake(new[] { (chrome, 14), (A("Spotify", @"C:\P\Spotify.exe"), 5), (A("Discord", @"C:\P\Discord.exe"), 3), (A("Steam", @"C:\P\steam.exe"), 8), (A("OneDrive", @"C:\P\OneDrive.exe"), 2), (A("Outlook", @"C:\P\olk.exe"), 1), (A("Unity Hub", @"C:\P\Unity Hub.exe"), 0) }.Select((x, i) => new Traffic.Entry(x.Item1, x.Item2, Environment.TickCount64, 100 - i)));
+Link K(AppRef a, uint pid, string ip, int port, LinkState s, string? name = null, string type = "TCP") => new(a, pid, type, "192.0.2.10:" + (51000 + pid), System.Net.IPAddress.Parse(ip), port, s, 0, name);
+Links.Fake([K(chrome, 1, "203.0.113.20", 443, LinkState.Open, "edge-star.example.net"), K(chrome, 2, "198.51.100.7", 443, LinkState.Open, "cdn.example.org"), K(chrome, 3, "2001:db8::8a2e:370:7334", 443, LinkState.Closing), K(A("Spotify", @"C:\P\Spotify.exe"), 4, "203.0.113.31", 4070, LinkState.Open), K(A("Discord", @"C:\P\Discord.exe"), 5, "203.0.113.90", 443, LinkState.Connecting, "gateway.example.com"),
+    K(A("Outlook", @"C:\P\olk.exe"), 6, "192.0.2.44", 993, LinkState.Open, "imap.example.com"), K(A("Steam", @"C:\P\steam.exe"), 7, "198.51.100.61", 443, LinkState.Closed, "store.example.net"), K(A("Host Process for Windows Services", @"C:\Windows\System32\svchost.exe"), 8, "198.51.100.3", 443, LinkState.Open), K(A("Windows", ""), 9, "0.0.0.0", 445, LinkState.Waiting)]);
+Ok(Links.Pick(Links.All, "", false, 0, false).Count == 8 && Links.Pick(Links.All, "", true, 0, false).Count == 9, "waiting ports are extra"); Ok(Links.Pick(Links.All, "chrome", true, 0, false).Count == 3 && Links.Pick(Links.All, "993", false, 0, false).Single().App.Name == "Outlook" && Links.Pick(Links.All, "example.org", false, 0, false).Count == 1, "finding by app, port and name"); Ok(Links.Pick(Links.All, "", false, 2, true)[0].Port == 4070, "sorting by port");
 var stop = new CancellationTokenSource();
 Dispatcher.UIThread.Post(async () =>
 {
@@ -68,12 +92,15 @@ Dispatcher.UIThread.Post(async () =>
         await Press("Internet"); // the switch on the overview comes last: turns blocking off, then on again
         await Press("Overview"); if (!Prefs.Now.NetOn) await Press("Internet");
         Prefs.Set(p => { p.NetOn = true; p.Blocked = [ps, note]; }); w.Go("Overview"); await Shot("1-overview");
-        foreach (var (pg, i) in new[] { "Windows", "Mouse wheel", "Text bar", "Internet", "General" }.Select((x, i) => (x, i + 2)))
+        foreach (var (pg, i) in new[] { "Windows", "Mouse", "Text bar", "Internet", "General" }.Select((x, i) => (x, i + 2)))
         { w.RequestedThemeVariant = i % 2 == 0 ? ThemeVariant.Dark : ThemeVariant.Light; w.Go(pg); await Shot($"{i}-{pg.ToLower().Replace(' ', '-')}"); }
         w.RequestedThemeVariant = ThemeVariant.Light; w.Go("Internet"); await Pump();
         await Press("Google Chrome. Cut off"); Ok(Prefs.Now.Blocked.Any(b => b.Name == "Google Chrome"), "clicking an app on the map blocks it"); await Shot("7-blocked");
         await Press("Google Chrome, blocked. Let back on"); Ok(!Prefs.Now.Blocked.Any(b => b.Name == "Google Chrome"), "clicking again lets it back on");
         await Press("Google Chrome may use the internet"); Ok(Prefs.Now.Blocked.Any(b => b.Name == "Google Chrome"), "the switch in the list blocks too");
+        await Press("Google Chrome, blocked. Let back on"); await Press("Show connections"); Ok(Prefs.Now.NetList, "the list can be opened"); await Shot("10-connections"); w.RequestedThemeVariant = ThemeVariant.Dark; await Shot("11-connections-dark"); w.RequestedThemeVariant = ThemeVariant.Light; await Pump();
+        await Press("Connection: cut off Spotify"); Ok(Prefs.Now.Blocked.Any(b => b.Name == "Spotify"), "a connection's app can be cut off"); await Press("Connection: let back on Spotify"); Ok(!Prefs.Now.Blocked.Any(b => b.Name == "Spotify"), "and let back on"); await Press("Waiting ports"); Ok(Prefs.Now.NetWaiting, "waiting ports can be shown"); await Press("Sort by Port"); await Shot("12-connections-sorted"); await Press("Show map"); Ok(!Prefs.Now.NetList, "back to the map");
+        w.Go("Mouse"); await Pump(); await Press("Smooth scrolling"); Ok(Prefs.Now.SmoothOn, "smooth scrolling can be switched on"); w.Go("Windows"); await Pump(); await Press("Resize neighbors together"); Ok(!Prefs.Now.SeamOn, "resizing neighbors can be switched off");
         w.Go("Text bar"); await Pump(); await Press("Move Copy up"); Ok(Prefs.Now.Buttons[0].Id == "copy", "buttons can be moved"); await Press("Read aloud"); Ok(Prefs.Now.Buttons.First(b => b.Id == "speak").On, "buttons can be switched on");
         var ed = w.Edit(new BarButton { Custom = true }); await Pump(); var boxes = ed.GetVisualDescendants().OfType<TextBox>().ToList(); var save = ed.GetVisualDescendants().OfType<Button>().Last(); Ok(!save.IsEnabled, "an empty button can't be added");
         boxes[0].Text = "YouTube"; boxes[1].Text = "youtube.com/results?search_query={text}"; await Shot("8-editor", ed); Ok(save.IsEnabled, "a full one can"); save.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent)); await Pump(); Ok(Prefs.Now.Buttons.Any(b => b.Name == "YouTube"), "own button added");
