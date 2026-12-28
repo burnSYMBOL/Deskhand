@@ -7,7 +7,7 @@ cd "$(dirname "$0")"
 V=$(cat ../VERSION); OUT=../dist/mac; APP=$OUT/Deskhand.app; W=$(mktemp -d); trap 'rm -rf "$W"' EXIT
 swift build -c release --arch arm64 2>&1 | grep -E "error|Compiling|Build" | tail -3
 rm -rf "$OUT"; mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources" "$W/i.iconset"
-cp .build/arm64-apple-macosx/release/Deskhand "$APP/Contents/MacOS/"
+cp "$(swift build -c release --arch arm64 --show-bin-path)/Deskhand" "$APP/Contents/MacOS/"
 strip -x "$APP/Contents/MacOS/Deskhand"
 swift Tests/Icon.swift "$W/i.png"
 for s in 16 32 128 256 512; do

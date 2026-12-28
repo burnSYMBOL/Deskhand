@@ -1,0 +1,105 @@
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Controls.ApplicationLifetimes;
+using Avalonia.Platform;
+using Avalonia.Styling;
+using Avalonia.Themes.Fluent;
+using Avalonia.Threading;
+
+namespace Deskhand;
+
+public static class Program
+{
+    /// <summary>Set by the checks: no moving pictures, no Windows features.</summary>
+    public static bool Headless { get; set; }
+    static readonly string LogFile = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Deskhand", "log.txt");
+    internal static EventWaitHandle? ShowSignal;
+
+    [STAThread]
+    public static int Main(string[] args)
+    {
+        if (args is ["--firewall", var pipe]) return Net.Helper(pipe);
+        if (args is ["--fix-wheel"]) return Wheel.Fix();
+        AppDomain.CurrentDomain.UnhandledException += (_, e) => Log("Stopped: " + e.ExceptionObject);
+        TaskScheduler.UnobservedTaskException += (_, e) => { Log("Task: " + e.Exception); e.SetObserved(); };
+        using var one = new Mutex(true, "Deskhand.One", out bool first);
+        ShowSignal = new EventWaitHandle(false, EventResetMode.AutoReset, "Deskhand.Show");
+        if (!first) { ShowSignal.Set(); return 0; } // already running: ask that one to show its window
+        try { Log("Started " + Version); return BuildAvaloniaApp().StartWithClassicDesktopLifetime(args, ShutdownMode.OnExplicitShutdown); }
+        catch (Exception e) { Log("Could not start: " + e); return 1; }
+    }
+    public static string Version => typeof(Program).Assembly.GetName().Version?.ToString(3) ?? "";
+    public static AppBuilder BuildAvaloniaApp() => AppBuilder.Configure<App>().UsePlatformDetect().WithInterFont();
+
+    static readonly Lock Gate = new();
+    public static void Log(string line)
+    {
+        if (Headless) { Console.WriteLine("log: " + line); return; }
+        lock (Gate)
+            try { Directory.CreateDirectory(Path.GetDirectoryName(LogFile)!); if (File.Exists(LogFile) && new FileInfo(LogFile).Length > 500_000) File.Delete(LogFile); File.AppendAllText(LogFile, $"[{DateTime.Now:yyyy-MM-dd HH:mm:ss}] {line}{Environment.NewLine}"); } catch { }
+    }
+}
+
+/// <summary>Opening with Windows.</summary>
+static class StartUp
+{
+    const string Key = @"Software\Microsoft\Windows\CurrentVersion\Run";
+    public static bool On { get { if (!OperatingSystem.IsWindows()) return true; using var k = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(Key); return k?.GetValue("Deskhand") is string; } }
+    public static void Set(bool on)
+    {
+        if (!OperatingSystem.IsWindows()) return;
+        try { using var k = Microsoft.Win32.Registry.CurrentUser.CreateSubKey(Key); if (on) k.SetValue("Deskhand", $"\"{Environment.ProcessPath}\" --quiet"); else k.DeleteValue("Deskhand", false); } catch (Exception e) { Program.Log("Start with Windows: " + e.Message); }
+    }
+}
+
+public sealed class App : Application
+{
+    MainWindow? _w; TrayIcon? _tray;
+    public override void Initialize()
+    {
+        Name = "Deskhand"; RequestedThemeVariant = ThemeVariant.Default;
+        var accent = Avalonia.Media.Color.Parse("#0A6B5C");
+        Styles.Add(new FluentTheme { Palettes = { [ThemeVariant.Dark] = new ColorPaletteResources { Accent = accent, RegionColor = Avalonia.Media.Color.Parse("#141A19") }, [ThemeVariant.Light] = new ColorPaletteResources { Accent = accent, RegionColor = Avalonia.Media.Color.Parse("#F3F5F4") } } });
+    }
+    public override void OnFrameworkInitializationCompleted()
+    {
+        base.OnFrameworkInitializationCompleted();
+        if (ApplicationLifetime is not IClassicDesktopStyleApplicationLifetime life) return;
+        Dispatcher.UIThread.UnhandledException += (_, e) => { Program.Log("Window: " + e.Exception); e.Handled = true; };
+        Prefs.Load();
+        if (StartUp.On) StartUp.Set(true); // the program may have been moved since
+        Input.Start(); Tray(); Prefs.Changed += Tray;
+        new Thread(() => { while (Program.ShowSignal!.WaitOne()) Dispatcher.UIThread.Post(() => Open()); }) { IsBackground = true }.Start();
+        if (!Prefs.Now.Welcomed || life.Args?.Contains("--quiet") != true) Open();
+    }
+    internal void Open(string? page = null)
+    {
+        if (_w == null) { _w = new MainWindow(); _w.Closed += (_, _) => _w = null; }
+        if (page != null) _w.Go(page);
+        _w.Show(); if (_w.WindowState == WindowState.Minimized) _w.WindowState = WindowState.Normal; _w.Activate();
+    }
+    void Tray()
+    {
+        if (!Prefs.Now.Tray) { _tray?.Dispose(); _tray = null; return; }
+        _tray ??= new TrayIcon { Icon = new WindowIcon(AssetLoader.Open(new Uri("avares://Deskhand/app.ico"))), ToolTipText = "Deskhand", IsVisible = true };
+        _tray.Clicked -= Clicked; _tray.Clicked += Clicked;
+        var m = new NativeMenu();
+        void Add(string t, Action a, bool? on = null) { var i = new NativeMenuItem(t); if (on is { } v) { i.ToggleType = MenuItemToggleType.CheckBox; i.IsChecked = v; } i.Click += (_, _) => a(); m.Items.Add(i); }
+        Add("Last two side by side", () => FromMenu(Spot.Pair));
+        m.Items.Add(new NativeMenuItemSeparator());
+        foreach (var (name, get, set) in MainWindow.Features) Add(name, () => { bool v = !get(Prefs.Now); if (name == "Internet") { Block(v); return; } Prefs.Set(p => set(p, v)); _w?.Refresh(); }, get(Prefs.Now));
+        m.Items.Add(new NativeMenuItemSeparator());
+        Add("Open Deskhand", () => Open()); Add("Quit Deskhand", () => (ApplicationLifetime as IClassicDesktopStyleApplicationLifetime)?.Shutdown());
+        _tray.Menu = m;
+    }
+    /// <summary>Turns blocking on or off. If Windows says no, the switch goes back, so it never claims something that isn't so.</summary>
+    async void Block(bool on)
+    {
+        Prefs.Set(p => p.NetOn = on);
+        if (await Task.Run(Net.Apply) is { } no) { Program.Log(no); Prefs.Set(p => p.NetOn = !on); }
+        _w?.Refresh();
+    }
+    void Clicked(object? s, EventArgs e) => Open();
+    /// <summary>Opening the menu took the keyboard away from the window that was in front, so bring that one back first.</summary>
+    static async void FromMenu(Spot s) { await Task.Delay(150); var h = Mover.Open().FirstOrDefault(); if (h != 0) { Win.SetForegroundWindow(h); await Task.Delay(80); Mover.Do(s); } }
+}

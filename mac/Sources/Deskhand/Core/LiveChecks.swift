@@ -43,7 +43,7 @@ enum LiveChecks {
         let front = NSWorkspace.shared.frontmostApplication, cursor = NSScreen.flip(NSEvent.mouseLocation)
         let ref = AppRef(name: "Check", path: a[3], bundleID: "com.deskhand.check")
         var p = Prefs(); p.snapOn = false; p.mouseOn = false; p.barOn = false; p.mcOn = false; p.quitOn = false; p.pickerOn = false; p.netOn = false; p.menuIcon = false; p.quitOnlyListed = true; p.quitOnly = [ref]; p.blocked = [ref]
-        switch what { case "windows": p.snapOn = true; case "wheel": p.mouseOn = true; case "text": p.barOn = true; case "mission": p.mcOn = true; case "quit": p.quitOn = true; case "net": p.netOn = true; default: break }
+        switch what { case "windows": p.snapOn = true; case "wheel": p.mouseOn = true; case "text": p.barOn = true; case "words": p.barOn = a.contains("bar"); case "mission": p.mcOn = true; case "quit": p.quitOn = true; case "net": p.netOn = true; default: break }
         Store.shared.p = p
         Engine.apply()
         wait(0.4)
@@ -62,6 +62,7 @@ enum LiveChecks {
         case "wheel", "wheeloff": wheelCheck()
         case "text": textCheck()
         case "mission": missionCheck()
+        case "words": wordsCheck()
         case "quit": quitCheck()
         default: wait(4); print("   ", lines("web")); ok(said("web loaded") == (what == "net" ? 0 : 1), what == "net" ? "a web page in a blocked app does not load" : "the same page loads when not blocked"); if what == "net" { print("    tries stopped:", Firewall.shared.stops) }
         }
@@ -128,11 +129,24 @@ enum LiveChecks {
         click(CGPoint(x: b.minX + 12 + 60, y: b.minY + 12 + 17)); wait(0.6) // Copy is the second button
         ok(NSPasteboard.general.string(forType: .string) == "lanterns", "Copy button copies: \(NSPasteboard.general.string(forType: .string) ?? "")"); ok(!TextBar.shared.isShowing, "bar goes away")
         click(CGPoint(x: f.midX, y: f.maxY - 60)); wait(0.6) // starting on selected text would drag it instead
-        click(word, times: 2); wait(0.9); print("    selected before Cut:", Selection.read(near: word, pid: pid)?.text ?? "nothing")
+        click(word, times: 2); wait(0.9)
+        // A made-up second double-click sometimes selects only the end of the word, also without Deskhand, so compare with what really was selected.
+        let field = AX(pid: pid).child("AXFocusedUIElement"), full = field?.string("AXValue") ?? "", part = field?.string("AXSelectedText") ?? "?"
         if let b = TextBar.shared.frame { click(CGPoint(x: b.minX + 12 + 20, y: b.minY + 12 + 17)); wait(0.6) }
         let left = AX(pid: pid).child("AXFocusedUIElement")?.string("AXValue") ?? ""
-        ok(left.hasPrefix(" some words"), "Cut button cuts: \(left.prefix(12))")
+        ok(!part.isEmpty && left == full.replacingOccurrences(of: part, with: "", range: full.range(of: part)) && NSPasteboard.general.string(forType: .string) == part, "Cut button cuts “\(part)”: \(left.prefix(12))")
         click(CGPoint(x: f.midX, y: f.maxY - 60)); wait(0.6); ok(!TextBar.shared.isShowing, "a plain click shows nothing")
+    }
+
+    /// What a made-up double-click selects, with and without the bar running.
+    static func wordsCheck() {
+        guard let w = windows().first(where: { $0.title == "Check window 2" }), let f = w.frame else { return }
+        let word = CGPoint(x: f.minX + 70, y: f.minY + 46)
+        for gap in [0.6, 0.6, 1.2, 1.2] {
+            click(word, times: 2); wait(0.5); print("    double-click:", Selection.read(near: word, pid: pid)?.text ?? "nothing")
+            click(CGPoint(x: f.midX, y: f.maxY - 60)); wait(gap)
+        }
+        print("    double-click interval:", NSEvent.doubleClickInterval)
     }
 
     static func missionCheck() {
@@ -143,6 +157,7 @@ enum LiveChecks {
         let r = MissionControl.closeRect(t), p = CGPoint(x: r.midX, y: r.midY)
         mouse(.mouseMoved, p); wait(0.3); shot("mission")
         click(p); wait(1.2)
+        for i in 0..<4 { print("    after \(i) s:", MissionControl.shared.state().thumbs.filter { $0.title.hasPrefix("Check") }.map { "\($0.title) \($0.frame)" }); if i == 0 { shot("mission-after") }; wait(1) }
         let left = windows().map(\.title)
         ok(left == ["Check window 2"], "the x closed only that window: \(left)"); ok(MissionControl.shared.showing, "Mission Control stays open")
         ok(!MissionControl.shared.state().thumbs.contains { $0.title == "Check window 1" }, "its thumbnail is gone")

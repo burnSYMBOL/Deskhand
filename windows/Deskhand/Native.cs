@@ -1,0 +1,160 @@
+using System.Runtime.InteropServices;
+using System.Text;
+
+namespace Deskhand;
+
+/// <summary>The Windows functions Deskhand calls.</summary>
+static unsafe class Win
+{
+    public const int WM_INPUT = 0xFF, WM_HOTKEY = 0x312, WM_NCHITTEST = 0x84, WM_MOUSEWHEEL = 0x20A, WM_MOUSEHWHEEL = 0x20E, WM_LBUTTONDOWN = 0x201, WM_LBUTTONUP = 0x202, WM_RBUTTONDOWN = 0x204, WM_APP = 0x8000;
+    public delegate nint Proc(nint hwnd, uint msg, nint w, nint l);
+    public delegate nint HookProc(int code, nint w, nint l);
+    public delegate bool EnumProc(nint hwnd, nint l);
+
+    [StructLayout(LayoutKind.Sequential)] public struct Point { public int X, Y; }
+    [StructLayout(LayoutKind.Sequential)] public struct Msg { public nint Hwnd; public uint Message; public nint W, L; public uint Time; public Point Pt; public uint Private; }
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)] public struct WndClass { public uint Size, Style; public nint Proc; public int ClsExtra, WndExtra; public nint Instance, Icon, Cursor, Background; public string? Menu; public string Name; public nint IconSm; }
+    [StructLayout(LayoutKind.Sequential)] public struct RawDevice { public ushort Page, Usage; public uint Flags; public nint Target; }
+    [StructLayout(LayoutKind.Sequential)] public struct MouseHook { public Point Pt; public uint Data, Flags, Time; public nuint Extra; }
+    [StructLayout(LayoutKind.Sequential)] public struct MonitorInfo { public int Size; public Box Monitor, Work; public uint Flags; }
+    [StructLayout(LayoutKind.Sequential)] public struct CursorInfo { public int Size; public uint Flags; public nint Cursor; public Point Pt; }
+    [StructLayout(LayoutKind.Sequential)] public struct Key { public ushort Vk, Scan; public uint Flags, Time; public nuint Extra; }
+    // The real structure is a union whose biggest member is the mouse one: 40 bytes in all on 64-bit Windows.
+    [StructLayout(LayoutKind.Explicit, Size = 40)] public struct Input { [FieldOffset(0)] public uint Type; [FieldOffset(8)] public Key Key; }
+    [StructLayout(LayoutKind.Sequential)] public struct IconInfo { public int IsIcon; public uint X, Y; public nint Mask, Color; }
+    [StructLayout(LayoutKind.Sequential)] public struct BitmapHeader { public int Size, Width, Height; public short Planes, Bits; public int Compression, ImageSize, XPels, YPels, Used, Important; }
+
+    [DllImport("user32", CharSet = CharSet.Unicode, SetLastError = true)] public static extern ushort RegisterClassExW(ref WndClass c);
+    [DllImport("user32", CharSet = CharSet.Unicode, SetLastError = true)] public static extern nint CreateWindowExW(uint ex, string cls, string name, uint style, int x, int y, int w, int h, nint parent, nint menu, nint inst, nint p);
+    [DllImport("user32")] public static extern nint DefWindowProcW(nint h, uint m, nint w, nint l);
+    [DllImport("user32")] public static extern int GetMessageW(out Msg m, nint h, uint a, uint b);
+    [DllImport("user32")] public static extern nint DispatchMessageW(ref Msg m);
+    [DllImport("user32")] public static extern bool PostMessageW(nint h, uint m, nint w, nint l);
+    [DllImport("kernel32", CharSet = CharSet.Unicode)] public static extern nint GetModuleHandleW(string? n);
+    [DllImport("user32", SetLastError = true)] public static extern nint SetWindowsHookExW(int id, HookProc p, nint mod, uint thread);
+    [DllImport("user32")] public static extern bool UnhookWindowsHookEx(nint h);
+    [DllImport("user32")] public static extern nint CallNextHookEx(nint h, int c, nint w, nint l);
+    [DllImport("user32", SetLastError = true)] public static extern bool RegisterHotKey(nint h, int id, uint mods, uint vk);
+    [DllImport("user32")] public static extern bool UnregisterHotKey(nint h, int id);
+    [DllImport("user32")] public static extern nint GetKeyboardLayout(uint thread);
+
+    [DllImport("user32", SetLastError = true)] public static extern bool RegisterRawInputDevices(RawDevice[] d, uint n, uint size);
+    [DllImport("user32")] public static extern uint GetRawInputData(nint raw, uint cmd, byte* data, ref uint size, uint header);
+    [DllImport("user32")] public static extern uint GetRawInputDeviceInfoW(nint dev, uint cmd, byte* data, ref uint size);
+    [DllImport("hid")] public static extern int HidP_GetCaps(byte* pre, byte* caps);
+    [DllImport("hid")] public static extern int HidP_GetValueCaps(int type, byte* caps, ref ushort n, byte* pre);
+    [DllImport("hid")] public static extern int HidP_GetUsageValue(int type, ushort page, ushort link, ushort usage, out uint value, byte* pre, byte* report, uint len);
+    [DllImport("hid")] public static extern int HidP_GetUsages(int type, ushort page, ushort link, ushort* usages, ref uint n, byte* pre, byte* report, uint len);
+
+    [DllImport("user32")] public static extern bool GetCursorPos(out Point p);
+    [DllImport("user32")] public static extern bool GetCursorInfo(ref CursorInfo i);
+    [DllImport("user32")] public static extern nint LoadCursorW(nint i, nint n);
+    [DllImport("user32")] public static extern nint WindowFromPoint(Point p);
+    [DllImport("user32")] public static extern nint GetAncestor(nint h, uint f);
+    [DllImport("user32")] public static extern nint GetForegroundWindow();
+    [DllImport("user32")] public static extern bool SetForegroundWindow(nint h);
+    [DllImport("user32")] public static extern bool GetWindowRect(nint h, out Box r);
+    [DllImport("user32", SetLastError = true)] public static extern bool SetWindowPos(nint h, nint after, int x, int y, int w, int hh, uint f);
+    [DllImport("user32")] public static extern bool ShowWindow(nint h, int c);
+    [DllImport("user32")] public static extern bool IsZoomed(nint h);
+    [DllImport("user32")] public static extern bool IsIconic(nint h);
+    [DllImport("user32")] public static extern bool IsWindow(nint h);
+    [DllImport("user32")] public static extern bool IsWindowVisible(nint h);
+    [DllImport("user32")] public static extern nint GetWindow(nint h, uint c);
+    [DllImport("user32")] public static extern bool EnumWindows(EnumProc p, nint l);
+    [DllImport("user32", CharSet = CharSet.Unicode)] static extern int GetWindowTextW(nint h, StringBuilder s, int n);
+    [DllImport("user32", CharSet = CharSet.Unicode)] static extern int GetClassNameW(nint h, StringBuilder s, int n);
+    [DllImport("user32")] public static extern uint GetWindowThreadProcessId(nint h, out uint pid);
+    [DllImport("user32", EntryPoint = "GetWindowLongPtrW")] public static extern nint GetWindowLong(nint h, int i);
+    [DllImport("user32", EntryPoint = "SetWindowLongPtrW")] public static extern nint SetWindowLong(nint h, int i, nint v);
+    [DllImport("user32")] public static extern nint SendMessageTimeoutW(nint h, uint m, nint w, nint l, uint f, uint ms, out nint r);
+    [DllImport("user32")] public static extern uint GetDpiForWindow(nint h);
+    [DllImport("user32")] public static extern nint MonitorFromWindow(nint h, uint f);
+    [DllImport("user32")] public static extern nint MonitorFromPoint(Point p, uint f);
+    [DllImport("user32")] public static extern bool GetMonitorInfoW(nint m, ref MonitorInfo i);
+    public delegate bool MonitorProc(nint m, nint dc, nint r, nint l);
+    [DllImport("user32")] public static extern bool EnumDisplayMonitors(nint dc, nint clip, MonitorProc p, nint l);
+    [DllImport("dwmapi")] public static extern int DwmGetWindowAttribute(nint h, int a, out Box r, int n);
+    [DllImport("dwmapi")] public static extern int DwmGetWindowAttribute(nint h, int a, out int r, int n);
+
+    [DllImport("user32", SetLastError = true)] public static extern uint SendInput(uint n, Input[] i, int size);
+    [DllImport("user32")] public static extern short GetAsyncKeyState(int vk);
+    [DllImport("user32")] public static extern bool OpenClipboard(nint h);
+    [DllImport("user32")] public static extern bool CloseClipboard();
+    [DllImport("user32")] public static extern bool EmptyClipboard();
+    [DllImport("user32")] public static extern nint GetClipboardData(uint f);
+    [DllImport("user32")] public static extern nint SetClipboardData(uint f, nint h);
+    [DllImport("user32")] public static extern bool IsClipboardFormatAvailable(uint f);
+    [DllImport("user32")] public static extern int CountClipboardFormats();
+    [DllImport("user32")] public static extern uint GetClipboardSequenceNumber();
+    [DllImport("kernel32")] public static extern nint GlobalAlloc(uint f, nuint n);
+    [DllImport("kernel32")] public static extern nint GlobalLock(nint h);
+    [DllImport("kernel32")] public static extern bool GlobalUnlock(nint h);
+
+    [DllImport("kernel32")] public static extern nint OpenProcess(uint a, bool inherit, uint pid);
+    [DllImport("kernel32")] public static extern bool CloseHandle(nint h);
+    [DllImport("kernel32", CharSet = CharSet.Unicode)] static extern bool QueryFullProcessImageNameW(nint h, uint f, StringBuilder s, ref uint n);
+    [DllImport("iphlpapi")] public static extern uint GetExtendedTcpTable(byte* t, ref uint size, bool order, uint af, int cls, uint res);
+    [DllImport("user32", CharSet = CharSet.Unicode)] public static extern uint PrivateExtractIconsW(string f, int i, int w, int h, out nint icon, out uint id, uint n, uint flags);
+    [DllImport("user32")] public static extern bool GetIconInfo(nint i, out IconInfo r);
+    [DllImport("user32")] public static extern bool DestroyIcon(nint i);
+    [DllImport("gdi32")] public static extern bool DeleteObject(nint o);
+    [DllImport("user32")] public static extern nint GetDC(nint h);
+    [DllImport("user32")] public static extern int ReleaseDC(nint h, nint dc);
+    [DllImport("gdi32")] public static extern int GetDIBits(nint dc, nint bmp, uint start, uint lines, byte* bits, ref BitmapHeader h, uint use);
+
+    public static string Title(nint h) { var s = new StringBuilder(256); GetWindowTextW(h, s, 256); return s.ToString(); }
+    public static string Class(nint h) { var s = new StringBuilder(128); GetClassNameW(h, s, 128); return s.ToString(); }
+    public static uint Pid(nint h) { GetWindowThreadProcessId(h, out var p); return p; }
+    public static string? PathOf(uint pid)
+    {
+        var h = OpenProcess(0x1000, false, pid);
+        if (h == 0) return null;
+        try { var s = new StringBuilder(1024); uint n = 1024; return QueryFullProcessImageNameW(h, 0, s, ref n) ? s.ToString() : null; } finally { CloseHandle(h); }
+    }
+    /// <summary>The window as you see it, without the invisible border Windows adds around it.</summary>
+    public static Box Frame(nint h) { if (DwmGetWindowAttribute(h, 9, out Box r, sizeof(Box)) == 0 && r.Width > 0) return r; GetWindowRect(h, out r); return r; }
+    public static MonitorInfo Monitor(nint m) { var i = new MonitorInfo { Size = sizeof(MonitorInfo) }; GetMonitorInfoW(m, ref i); return i; }
+}
+
+/// <summary>The clipboard, text only.</summary>
+static unsafe class Clip
+{
+    static bool Open() { for (int i = 0; i < 10; i++) { if (Win.OpenClipboard(0)) return true; Thread.Sleep(15); } return false; }
+    public static bool HasSomething => Win.CountClipboardFormats() > 0;
+    /// <summary>Whether the text on it can be put back later. Pictures and files can't be.</summary>
+    public static bool Restorable => !HasSomething || Win.IsClipboardFormatAvailable(13) && !Win.IsClipboardFormatAvailable(2) && !Win.IsClipboardFormatAvailable(15);
+    public static string? Text()
+    {
+        if (!Win.IsClipboardFormatAvailable(13) || !Open()) return null;
+        try { var h = Win.GetClipboardData(13); if (h == 0) return null; var p = Win.GlobalLock(h); try { return Marshal.PtrToStringUni(p); } finally { Win.GlobalUnlock(h); } } finally { Win.CloseClipboard(); }
+    }
+    public static void Set(string? t)
+    {
+        if (!Open()) return;
+        try
+        {
+            Win.EmptyClipboard();
+            if (t == null) return;
+            var h = Win.GlobalAlloc(2, (nuint)((t.Length + 1) * 2)); var p = (char*)Win.GlobalLock(h);
+            t.AsSpan().CopyTo(new Span<char>(p, t.Length)); p[t.Length] = '\0'; Win.GlobalUnlock(h);
+            Win.SetClipboardData(13, h);
+        }
+        finally { Win.CloseClipboard(); }
+    }
+}
+
+static class Keyboard
+{
+    static Win.Input K(ushort vk, ushort scan, uint flags) => new() { Type = 1, Key = new() { Vk = vk, Scan = scan, Flags = flags } };
+    static void Send(List<Win.Input> l) { if (l.Count > 0) Win.SendInput((uint)l.Count, l.ToArray(), Marshal.SizeOf<Win.Input>()); }
+    public static void Ctrl(char letter) => Send([K(0x11, 0, 0), K(letter, 0, 0), K(letter, 0, 2), K(0x11, 0, 2)]);
+    /// <summary>Types text over the selection, without touching the clipboard.</summary>
+    public static void Type(string t)
+    {
+        var l = new List<Win.Input>();
+        foreach (var c in t.Replace("\r\n", "\n"))
+            if (c is '\n' or '\r') { l.Add(K(0x0D, 0, 0)); l.Add(K(0x0D, 0, 2)); } else { l.Add(K(0, c, 4)); l.Add(K(0, c, 6)); }
+        Send(l);
+    }
+}
