@@ -32,7 +32,7 @@ enum Links {
     /// "tcp4 10.0.0.2:51234<->1.2.3.4:443,Established,5120,900,"
     static func parse(_ line: String) -> Row? {
         let c = line.split(separator: ",", omittingEmptySubsequences: false)
-        guard c.count >= 4, let gap = c[0].firstIndex(of: " "), let arrow = c[0].range(of: "<->"), gap < arrow.lowerBound, let down = Double(c[2]), let up = Double(c[3]) else { return nil }
+        guard c.count >= 4, let gap = c[0].firstIndex(of: " "), let arrow = c[0].range(of: "<->"), gap < arrow.lowerBound, let down = c[1] == "Listen" ? 0 : Double(c[2]), let up = c[1] == "Listen" ? 0 : Double(c[3]) else { return nil }
         let kind = String(c[0][..<gap])
         guard ["tcp4", "tcp6", "udp4", "udp6", "quic4", "quic6"].contains(kind) else { return nil }
         let six = kind.hasSuffix("6"), far = split(c[0][arrow.upperBound...], six)

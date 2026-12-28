@@ -92,7 +92,7 @@ enum Engine {
     static func apply() {
         if AX.trusted { Taps.shared.start() }
         HotKeys.shared.update(); TextBar.shared.update(); MissionControl.shared.update(); QuitOnClose.shared.update(); Passes.shared.update(); Firewall.shared.update(); SeamDrag.shared.changed(); Pointer.shared.update()
-        MenuCalendar.shared.update(); Cup.shared.update(); Charge.update(); DispatchQueue.main.async { BlackBar.shared.update() } // after the icons are there
+        MenuCalendar.shared.update(); Cup.shared.update(); Charge.update(); Journal.shared.set(Store.shared.p.logOn); DispatchQueue.main.async { BlackBar.shared.update() } // after the icons are there
     }
     static func apply(_ old: Prefs, _ new: Prefs) {
         if old.snapOn != new.snapOn || old.hotkeysOn != new.hotkeysOn || old.keys != new.keys || old.lead != new.lead || old.snapSkips != new.snapSkips { HotKeys.shared.update() }
@@ -104,7 +104,8 @@ enum Engine {
         if old.barOn != new.barOn { TextBar.shared.update() }
         if old.mcOn != new.mcOn { MissionControl.shared.update() }
         if old.quitOn != new.quitOn { QuitOnClose.shared.update() }
-        if old.netOn != new.netOn || old.blocked != new.blocked || old.passes != new.passes { Firewall.shared.update() }
+        if old.netOn != new.netOn || old.blocked != new.blocked || old.passes != new.passes || old.askOn != new.askOn || old.askKnown != new.askKnown || old.logOn != new.logOn { Firewall.shared.update(); Ask.shared.update() }
+        if old.logOn != new.logOn { Journal.shared.set(new.logOn) }
         if old.netOn != new.netOn || old.netStays != new.netStays || old.blocked != new.blocked { Guard.update() }
         if old.blackBar != new.blackBar || old.blackRound != new.blackRound || old.blackNotchOnly != new.blackNotchOnly { BlackBar.shared.update() }
         if old.calendarOn != new.calendarOn || old.calendarText != new.calendarText { MenuCalendar.shared.update(); BlackBar.shared.attach() }
@@ -159,7 +160,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         Store.defaults.set(Array(known), forKey: "unityAdded")
     }
 
-    func applicationWillTerminate(_ n: Notification) { if Role.window { return }; Side.shared.close(); Awake.shared.stop(); BlackBar.shared.restore(); Pointer.shared.restore(); Firewall.shared.stop() }
+    func applicationWillTerminate(_ n: Notification) { if Role.window { return }; Side.shared.close(); Awake.shared.stop(); BlackBar.shared.restore(); Pointer.shared.restore(); Firewall.shared.stop(); Journal.shared.finish() }
 
     func applicationShouldHandleReopen(_ s: NSApplication, hasVisibleWindows: Bool) -> Bool { Role.window ? front(nil) : showWindow(); return false }
 

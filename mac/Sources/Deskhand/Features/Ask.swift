@@ -1,0 +1,147 @@
+import AppKit
+import CPriv
+import Security
+import SwiftUI
+
+/// Asks before a program goes online for the first time. The firewall cuts it off at its first try and keeps it off until there is an answer.
+enum Newcomer {
+    /// Parts of macOS. They are never asked about: without them the whole Mac would be offline.
+    static func isApple(_ path: String) -> Bool {
+        path.isEmpty || path.hasPrefix("/System/") || path.hasPrefix("/usr/") && !path.hasPrefix("/usr/local/") || path.hasPrefix("/bin/") || path.hasPrefix("/sbin/") || path.hasPrefix("/Library/Apple/") || path == "/Applications/Safari.app" || path.hasPrefix("/Applications/Safari.app/")
+    }
+    /// The outermost app a file is part of.
+    static func app(_ path: String) -> String? { path.range(of: ".app/").map { String(path[..<$0.lowerBound]) + ".app" } }
+    /// What the user is asked about: the app a process is part of or works for, or else its own file. Nil for macOS.
+    static func who(own: String, boss: String) -> String? {
+        if !isApple(own), let a = app(own) { return a }
+        if let a = app(boss) { return isApple(boss) ? nil : a } // a tool run by an app, also one from macOS such as curl. Started in Terminal it counts as Terminal.
+        return isApple(own) ? nil : own
+    }
+    static func who(_ pid: pid_t) -> String? {
+        let own = Firewall.path(pid); if own.isEmpty { return nil }
+        let b = dh_responsible(pid); return who(own: own, boss: b > 1 && b != pid ? Firewall.path(b) : "")
+    }
+    /// Only programs of this user can be held back.
+    static func isMine(_ pid: pid_t) -> Bool { var i = proc_bsdshortinfo(); return proc_pidinfo(pid, PROC_PIDT_SHORTBSDINFO, 0, &i, Int32(MemoryLayout<proc_bsdshortinfo>.size)) > 0 && i.pbsi_uid == getuid() }
+
+    /// Everything that is on this Mac now, so only what comes later is new.
+    static func present() -> [String] {
+        var out = Set<String>()
+        for dir in ["/Applications", NSHomeDirectory() + "/Applications"] {
+            guard let e = FileManager.default.enumerator(at: URL(fileURLWithPath: dir), includingPropertiesForKeys: nil, options: [.skipsHiddenFiles, .skipsPackageDescendants]) else { continue }
+            for case let u as URL in e { if u.pathExtension == "app" { out.insert(u.path); e.skipDescendants() } else if e.level > 3 { e.skipDescendants() } }
+        }
+        var pids = [pid_t](repeating: 0, count: 4096); let n = Int(proc_listallpids(&pids, Int32(pids.count * 4)))
+        for p in pids[0..<max(0, min(n, pids.count))] where p > 1 { if let w = who(p) { out.insert(w) } }
+        return out.sorted()
+    }
+}
+
+/// Who signed a program. Says who made it, not whether it is safe.
+enum Maker: Equatable {
+    case apple, store, known(String), nobody
+    var text: String { switch self { case .apple: "Made by Apple"; case .store: "From the App Store"; case .known(let n): "Made by \(n)"; case .nobody: "No known maker" } }
+    /// From the name on the certificate, and whether the signature holds.
+    static func read(_ name: String?, _ holds: Bool) -> Maker {
+        guard holds, let name else { return .nobody }
+        if name == "Software Signing" || name == "macOS Software Signing" { return .apple }
+        if name.hasPrefix("Apple Mac OS Application Signing") { return .store }
+        guard name.hasPrefix("Developer ID Application: ") else { return .nobody } // made at home, or for testing
+        var n = String(name.dropFirst(26)); if n.hasSuffix(")"), let i = n.range(of: " (", options: .backwards) { n = String(n[..<i.lowerBound]) }
+        return .known(n)
+    }
+    private static var had: [String: Maker] = [:], lock = NSLock()
+    static func seen(_ path: String) -> Maker? { lock.lock(); defer { lock.unlock() }; return had[path] }
+    /// Reads the program from disk, so never on the main thread.
+    static func of(_ path: String) -> Maker {
+        if let m = seen(path) { return m }
+        var code: SecStaticCode?, info: CFDictionary?, need: SecRequirement?, m = Maker.nobody
+        if SecStaticCodeCreateWithPath(URL(fileURLWithPath: path) as CFURL, [], &code) == errSecSuccess, let code {
+            SecRequirementCreateWithString("anchor apple generic" as CFString, [], &need)
+            let holds = SecStaticCodeCheckValidity(code, SecCSFlags(rawValue: kSecCSDoNotValidateResources), need) == errSecSuccess // the program itself, not every picture in it
+            SecCodeCopySigningInformation(code, SecCSFlags(rawValue: kSecCSSigningInformation), &info)
+            let c = ((info as? [String: Any])?[kSecCodeInfoCertificates as String] as? [SecCertificate])?.first
+            m = read(c.flatMap { SecCertificateCopySubjectSummary($0) as String? }, holds)
+        }
+        lock.lock(); had[path] = m; lock.unlock(); return m
+    }
+}
+
+/// The question, in the corner of the screen. It never takes the keyboard, so nobody says yes by typing. Main thread only.
+final class Ask: ObservableObject {
+    static let shared = Ask()
+    struct Want: Identifiable, Equatable { let path: String; var maker: Maker?; var place: String?; var id: String { path } }
+    @Published private(set) var wants: [Want] = []
+    private var panel: NSPanel?, later = Set<String>() // closed without an answer: held back until Deskhand starts again
+
+    func wants(_ path: String) {
+        guard Store.shared.p.askOn, !later.contains(path), !wants.contains(where: { $0.path == path }) else { return }
+        wants.append(Want(path: path)); show()
+        DispatchQueue.global(qos: .userInitiated).async { let m = Maker.of(path); DispatchQueue.main.async { if let i = self.wants.firstIndex(where: { $0.path == path }) { self.wants[i].maker = m } } }
+    }
+    func place(_ path: String, _ to: String) { if let i = wants.firstIndex(where: { $0.path == path }), wants[i].place == nil { wants[i].place = to } }
+    enum Answer { case allow, block, later }
+    func answer(_ path: String, _ a: Answer) {
+        wants.removeAll { $0.path == path }
+        switch a {
+        case .later: later.insert(path)
+        case .allow: later.remove(path); if !Store.shared.p.askKnown.contains(path) { Store.shared.p.askKnown.append(path) }
+        case .block: var p = Store.shared.p; if !p.askKnown.contains(path) { p.askKnown.append(path) }; p.block(AppRef(url: URL(fileURLWithPath: path))); Store.shared.p = p
+        }
+        show()
+    }
+    /// The mode was switched off, or an app was let online some other way.
+    func update() {
+        let p = Store.shared.p
+        if !p.askOn || !p.netOn { wants = []; later = [] } else { wants.removeAll { p.askKnown.contains($0.path) }; later.subtract(p.askKnown) }
+        show()
+    }
+    private func show() {
+        guard !wants.isEmpty else { panel?.orderOut(nil); panel = nil; return }
+        if panel == nil {
+            let p = NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+            p.level = .statusBar; p.isOpaque = false; p.backgroundColor = .clear; p.hasShadow = true; p.isReleasedWhenClosed = false; p.hidesOnDeactivate = false; p.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+            p.contentView = Clicks(rootView: AskCard()); panel = p
+        }
+        DispatchQueue.main.async { [self] in
+            guard let p = panel, let v = p.contentView, let s = NSScreen.main else { return }
+            let z = v.fittingSize; p.setFrame(NSRect(x: s.visibleFrame.maxX - z.width - 14, y: s.visibleFrame.maxY - z.height - 14, width: z.width, height: z.height), display: true); p.orderFrontRegardless()
+        }
+    }
+    /// The first click counts, also when another app is in front.
+    private final class Clicks: NSHostingView<AskCard> { override func acceptsFirstMouse(for e: NSEvent?) -> Bool { true } }
+    func fake(_ w: [Want]) { wants = w }
+}
+
+struct AskCard: View {
+    @ObservedObject var ask = Ask.shared
+    @ObservedObject var paint = Store.shared // redraws when the accent color changes
+    var body: some View {
+        if let w = ask.wants.first {
+            let a = AppRef(url: URL(fileURLWithPath: w.path))
+            VStack(alignment: .leading, spacing: 13) {
+                HStack(alignment: .top, spacing: 12) {
+                    Image(nsImage: a.icon).resizable().frame(width: 42, height: 42)
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text("\(a.name) wants to go online").font(.system(size: 14, weight: .semibold)).fixedSize(horizontal: false, vertical: true)
+                        Text(w.maker?.text ?? " ").font(.system(size: 12)).foregroundStyle(w.maker == .nobody ? Color.warn : .secondary)
+                        Text((w.path as NSString).abbreviatingWithTildeInPath).font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle).help(w.path)
+                        if let p = w.place { Text("To \(p)").font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle) }
+                    }
+                    Spacer(minLength: 0)
+                    Button { ask.answer(w.path, .later) } label: { Image(systemName: "xmark").font(.system(size: 11, weight: .semibold)).foregroundStyle(.secondary).frame(width: 22, height: 22).contentShape(Rectangle()) }
+                        .buttonStyle(.plain).help("Decide later. It stays offline until then").accessibilityLabel("Decide later")
+                }
+                HStack(spacing: 8) {
+                    if ask.wants.count > 1 { Text("\(ask.wants.count - 1) more").font(.system(size: 11.5)).foregroundStyle(.secondary) }
+                    Spacer()
+                    Button("Keep offline") { ask.answer(w.path, .block) }
+                    Button("Allow") { ask.answer(w.path, .allow) }.buttonStyle(.borderedProminent).tint(.brandDeep)
+                }.controlSize(.large)
+            }
+            .padding(16).frame(width: 360)
+            .background(Color.card, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(Color.line))
+        }
+    }
+}

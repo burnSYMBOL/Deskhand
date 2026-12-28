@@ -7,7 +7,7 @@ struct InternetPage: View {
     @State private var tick = 0
     @State private var choosing: AppRef?
     @ObservedObject private var side = WindowSide.shared
-    @AppStorage("netList", store: Store.defaults) private var asList = false
+    @AppStorage("netView", store: Store.defaults) private var view = 0
     private let timer = Timer.publish(every: 1, on: .main, in: .common).autoconnect()
 
     private func isBlocked(_ a: AppRef) -> Bool { store.p.isCut(a) }
@@ -27,8 +27,14 @@ struct InternetPage: View {
         VStack(alignment: .leading, spacing: 14) {
             PageHead(page: .internet)
             if !store.p.netOn { Notice(symbol: "network", text: "Blocking is off. Every app can use the internet.") }
-            Picker("Show", selection: $asList) { Text("Map").tag(false); Text("Connections").tag(true) }.pickerStyle(.segmented).labelsHidden().fixedSize()
-            if asList { LinkTable(links: traffic.links, flip: flip, custom: { choosing = $0 }) } else { HStack(spacing: 14) {
+            HStack(spacing: 10) {
+                Picker("Show", selection: $view) { Text("Map").tag(0); Text("Connections").tag(1); Text("Log").tag(2) }.pickerStyle(.segmented).labelsHidden().fixedSize()
+                Spacer()
+                Toggle("Ask before a new app goes online", isOn: Binding(get: { store.p.askOn }, set: { on in if on { store.p.askKnown = Newcomer.present() }; store.p.askOn = on })).toggleStyle(.switch).tint(.brand).controlSize(.small).font(.system(size: 12.5)).disabled(!store.p.netOn)
+                    .help("A new app is cut off at its first try and stays offline until you answer")
+                if store.p.askOn { Menu { Button("Ask about the apps I already have too") { store.p.askKnown = [] }; Button("Only ask about apps that are new from now on") { store.p.askKnown = Newcomer.present() } } label: { Image(systemName: "ellipsis.circle") }.menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize().accessibilityLabel("Options for asking") }
+            }
+            if view == 2 { JournalView(flip: flip) } else if view == 1 { LinkTable(links: traffic.links, flip: flip, custom: { choosing = $0 }) } else { HStack(spacing: 14) {
                 VStack(spacing: 0) {
                     NetMap(apps: onMap, traffic: traffic.apps, blocked: store.p.netOn ? Set(store.p.cut().map(\.id)) : [], history: traffic.history, flip: flip, custom: { choosing = $0 })
                     Speed(history: traffic.history).frame(height: 62)
@@ -38,7 +44,7 @@ struct InternetPage: View {
             } }
         }
         .padding(.horizontal, 24).padding(.top, 34).padding(.bottom, 20)
-        .onAppear { if !Shots.on { traffic.start() } }.onDisappear { traffic.stop() }
+        .onAppear { if !Shots.on, view != 2 { traffic.start() } }.onChange(of: view) { _, v in if v == 2 { traffic.stop() } else { traffic.start() } }.onDisappear { traffic.stop() }
         .onReceive(timer) { _ in tick += 1 }
         .sheet(item: $choosing) { PassEditor(app: $0) }
     }

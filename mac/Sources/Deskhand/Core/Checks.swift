@@ -5,6 +5,26 @@ enum Checks {
     static var failed = 0, count = 0
     static func ok(_ c: Bool, _ what: String) { count += 1; if !c { failed += 1; print("FAILED: \(what)") } }
     /// Menu bar, battery, keeping awake, uninstalling, startup.
+    static func newcomers() {
+        ok(Newcomer.who(own: "/Applications/Foo.app/Contents/Frameworks/Foo Helper.app/Contents/MacOS/x", boss: "/Applications/Foo.app/Contents/MacOS/Foo") == "/Applications/Foo.app", "a helper counts as its app")
+        ok(Newcomer.who(own: "/System/Library/Frameworks/WebKit.framework/x", boss: "/Users/a/Downloads/New.app/Contents/MacOS/New") == "/Users/a/Downloads/New.app" && Newcomer.who(own: "/usr/bin/curl", boss: "/Applications/New.app/Contents/MacOS/n") == "/Applications/New.app", "a part of macOS working for an app counts as that app")
+        ok(Newcomer.who(own: "/usr/libexec/x", boss: "/sbin/launchd") == nil && Newcomer.who(own: "/usr/bin/curl", boss: "") == nil && Newcomer.who(own: "/opt/homebrew/bin/node", boss: "/System/Applications/Utilities/Terminal.app/Contents/MacOS/Terminal") == nil, "macOS itself, and what is typed in Terminal, is never asked about")
+        ok(Newcomer.who(own: "/Users/a/.cache/updater", boss: "") == "/Users/a/.cache/updater" && Newcomer.who(own: "/usr/local/bin/y", boss: "") == "/usr/local/bin/y", "a loose program is")
+        ok(Maker.read("Developer ID Application: Discord, Inc. (53Q6R32WPB)", true) == .known("Discord, Inc.") && Maker.read("Developer ID Application: Discord, Inc. (53Q6R32WPB)", false) == .nobody && Maker.read(nil, true) == .nobody && Maker.read("Apple Development: a@b.c (X)", true) == .nobody && Maker.read("Software Signing", true) == .apple, "who made it, and never an email")
+        ok(Maker.of("/System/Applications/Calculator.app") == .apple && Maker.of("/nowhere") == .nobody, "reads real signatures")
+        let here = Newcomer.present(); ok(here.contains { $0.hasPrefix("/Applications/") } && !here.contains { $0.contains(".app/") } && !here.contains { Newcomer.isApple($0) }, "knows what is here already: \(here.count)")
+        let line = #"SK[0]: flow_entry_alloc fe "0 proc Check(67165) nx_port 2 flow_uuid 64 flags 0x130<TRACK> ipver=4,src=<IPv4-redacted>.57445,dst=<IPv4-redacted>.443,proto=0x06 mask=0x3f""#; ok(Reports.port(line) == 443 && Reports.port("x") == 0 && Reports.pids(line) == [67165], "reads the port from the kernel's line")
+        // The log
+        let t0 = Date(timeIntervalSince1970: 2_000_000); func v(_ ago: Double, _ a: String, _ h: String = "1.2.3.4", stop: Bool = false) -> Visit { Visit(at: t0.addingTimeInterval(-ago), name: a, path: "/\(a)", app: "/\(a)", host: h, port: 443, proto: "TCP", stopped: stop) }
+        let all = [v(5000, "a"), v(200, "a"), v(100, "a", "5.6.7.8"), v(50, "b"), v(40, "a"), v(10, "b", stop: true)], g = Journal.groups(all, since: 300, now: t0)
+        ok(g.map(\.id) == ["/b", "/a"] && g[1].n == 3 && g[1].visits.count == 2 && g[1].visits[0].n == 2 && g[0].stopped == 1, "groups by program and place, the latest first"); ok(g[0].new && !g[1].new && !Journal.groups(all, since: 9000, now: t0)[0].new, "new only when the log goes back further")
+        let e = JSONEncoder(); e.dateEncodingStrategy = .secondsSince1970; var d = Data("broken\n".utf8); for x in [v(31 * 86400, "old")] + all { d.append(try! e.encode(x)); d.append(10) }
+        ok(Journal.trimmed(d, now: t0).split(separator: 10).count == 6 && Journal.trimmed(d, now: t0, most: 300).split(separator: 10).count == 3, "forgets after 30 days, drops broken lines, and stays small")
+        ok(Journal.table([v(0, "=x\"y")]).contains(#""'=x""y""#), "a name can't become a formula")
+        let n = Journal.read("sshd.90,,0,0,\ntcp4 *:22<->*:*,Listen,,,\ntcp4 10.0.0.2:22<->9.9.9.9:5000,Established,1,1,\nFoo.7,,1,1,\ntcp4 10.0.0.2:5100<->1.2.3.4:443,Established,1,1,\ntcp6 fd00::2.5101<->2001:db8::1.443,Established,1,1,\ntcp4 127.0.0.1:1<->127.0.0.1:2,Established,1,1,")
+        ok(n.count == 3 && n[0].incoming && !n[1].incoming && n[1].pid == 7 && n[2].row.address == "2001:db8::1", "tells what came in from what went out")
+        var p = Prefs(); p.askKnown = ["/x"]; ok(!Prefs().askOn && !Prefs().logOn, "both are off at first")
+    }
     static func tools() {
         // Battery
         ok(dh_should_hold(false, 80, 80, false) && dh_should_hold(true, 78, 80, false) && !dh_should_hold(true, 77, 80, false) && !dh_should_hold(true, 78, 80, true) && !dh_should_hold(false, 78, 80, false) && !dh_should_hold(true, 100, 100, false) && dh_should_hold(false, 95, 60, true), "when the battery is held")
@@ -179,7 +199,7 @@ enum Checks {
         ok(Seam.any(in: pair, gap: 6) && !Seam.any(in: [win(1, 6, 39, 855, 1012), win(2, 1000, 39, 700, 1012)], gap: 6) && !Seam.any(in: [win(1, 6, 39, 855, 1012)], gap: 6) && !Seam.any(in: [], gap: 6), "knows whether windows are side by side")
         ok(!Seam.any(in: [win(9, 0, 30, 1728, 1030)] + pair, gap: 6) && Seam.any(in: [win(9, 700, 30, 400, 500)] + pair, gap: 6), "a line under another window only counts where it can be seen"); ok(Seam.any(in: [win(2, 867, 39, 855, 503), win(3, 867, 548, 855, 503)], gap: 6), "one above the other counts too")
 
-        tools()
+        tools(); newcomers()
         let old = Store.read(Data(#"{"gap":12,"netOn":false}"#.utf8))
         ok(old?.gap == 12 && old?.netOn == false && old?.barOn == true, "old settings keep working")
         print(failed == 0 ? "All \(count) checks passed" : "\(failed) of \(count) failed"); exit(failed == 0 ? 0 : 1)

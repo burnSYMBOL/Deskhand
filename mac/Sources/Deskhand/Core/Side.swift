@@ -15,7 +15,7 @@ struct Facts: Codable, Equatable {
     var awake = Awake.State(), limitTrouble: String?
 }
 enum ToWindow: Codable { case prefs(Prefs), facts(Facts), show(String?), stopped(pid_t, String, String, Int) }
-enum ToMain: Codable { case prefs(Prefs), paused(Bool), watching(Bool), trust, quit, awake(Int?), fullOnce, limitAgain }
+enum ToMain: Codable { case prefs(Prefs), paused(Bool), watching(Bool), trust, quit, awake(Int?), fullOnce, limitAgain, clearLog }
 
 /// Lines of JSON over a pipe.
 final class Wire<In: Decodable, Out: Encodable> {
@@ -77,6 +77,7 @@ final class Side {
         case .awake(let n): if let n { Awake.shared.start(n) } else { Awake.shared.stop() }
         case .fullOnce: Charge.once()
         case .limitAgain: Charge.update()
+        case .clearLog: Journal.shared.clear()
         }
     }
     /// The settings changed here, for example from the menu.

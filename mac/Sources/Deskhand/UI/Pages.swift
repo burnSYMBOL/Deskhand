@@ -436,6 +436,7 @@ struct GeneralPage: View {
             }
             HStack {
                 Text("Deskhand \(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "")").foregroundStyle(.secondary)
+                Text("Created by [burnSYMBOL.com](https://burnsymbol.com)").foregroundStyle(.secondary).tint(.brand)
                 Spacer()
                 Button("Quit Deskhand") { NSApp.terminate(nil) }
             }.font(.system(size: 12.5))

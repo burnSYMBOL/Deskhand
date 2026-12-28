@@ -60,7 +60,15 @@ enum Shots {
         for (n, h) in [("orange", "#FF7A00"), ("pink", "#FFC0CB")] { s.p.accent = h; Nav.shared.page = .text; shoot(RootView(), "accent-\(n)", size, dark: false); bar("bar-\(n)", dark: false); Nav.shared.page = .general; shoot(RootView(), "accent-\(n)-dark", size, dark: true) }
         s.p.accent = Accent.first; s.p.snapSkips = [AppRef(url: URL(fileURLWithPath: "/System/Applications/Calculator.app"))]; shoot(ZStack { Color.page; VStack(alignment: .leading) { SectionTitle("Never use it in"); AppList(apps: .constant(s.p.snapSkips), empty: "") }.padding(24) }, "skips", CGSize(width: 860, height: 220), dark: false); s.p.snapSkips = []
         Nav.shared.page = .internet; shoot(RootView(), "internet-light", size, dark: false)
-        Store.defaults.set(true, forKey: "netList"); shoot(RootView(), "connections-light", size, dark: false); shoot(RootView(), "connections-dark", size, dark: true); Store.defaults.set(false, forKey: "netList")
+        Store.defaults.set(1, forKey: "netView"); shoot(RootView(), "connections-light", size, dark: false); shoot(RootView(), "connections-dark", size, dark: true); Store.defaults.set(2, forKey: "netView"); shoot(RootView(), "log-empty", size, dark: false)
+        s.p.logOn = true; s.p.askOn = true; let now = Date(); func v(_ m: Double, _ a: AppRef, _ h: String, _ o: Int, _ n: Int, stop: Bool = false, inn: Bool = false) -> Visit { Visit(at: now.addingTimeInterval(-m * 60), name: a.name, path: a.path, app: a.id, host: h, port: o, proto: "TCP", stopped: stop, incoming: inn, n: n) }
+        let odd = AppRef(name: "updater", path: "/Users/Shared/.cache/updater", bundleID: ""), sfr = AppRef(url: URL(fileURLWithPath: "/Applications/Safari.app"))
+        let log = [v(300, sfr, "203.0.113.20", 443, 4), v(2, odd, "198.51.100.23", 4444, 31), v(9, odd, "203.0.113.77", 8080, 2), v(5, sfr, "203.0.113.20", 443, 212), v(6, sfr, "198.51.100.7", 443, 18), v(11, AppRef(name: "sshd-session", path: "/usr/libexec/sshd-session", bundleID: ""), "192.0.2.9", 22, 1, inn: true), v(14, s.p.blocked[0], "", 443, 9, stop: true)]
+        func page(_ n: String, dark: Bool) { shoot(JournalView(flip: { _ in }, all: log).padding(24).background(Color.page), n, size, dark: dark) }
+        page("log-light", dark: false); page("log-dark", dark: true)
+        Ask.shared.fake([.init(path: "/System/Applications/Chess.app", maker: .known("Example Games, Inc."), place: "198.51.100.61:443")]); shoot(ZStack { Color(hex: 0x3A6EA5); AskCard() }, "ask-light", CGSize(width: 440, height: 210), dark: false)
+        Ask.shared.fake([.init(path: odd.path, maker: .nobody), .init(path: "/b")]); shoot(ZStack { Color(hex: 0x3A6EA5); AskCard() }, "ask-dark", CGSize(width: 440, height: 210), dark: true); Ask.shared.fake([])
+        Store.defaults.set(0, forKey: "netView")
         shoot(ButtonEditor(b: BarButton(kind: .url, name: "YouTube", symbol: "play.rectangle", value: "https://www.youtube.com/results?search_query={text}", custom: true)), "editor", CGSize(width: 460, height: 380), dark: false)
         for k in Pass.Kind.allCases { shoot(PassEditor(app: s.p.blocked[0], kind: k, number: 25).background(Color.page), "pass-\(k.rawValue)", CGSize(width: 400, height: 290), dark: k == .opens) }
         exit(0)

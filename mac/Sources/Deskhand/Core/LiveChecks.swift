@@ -45,6 +45,7 @@ enum LiveChecks {
         if what == "still" { stillCheck(); exit(bad == 0 ? 0 : 1) }
         if what == "job" { jobCheck(); exit(bad == 0 ? 0 : 1) }
         if what == "bar" { barCheck(a.count > 3 ? a[3] : "."); exit(bad == 0 ? 0 : 1) }
+        if what == "ask" { askCheck(a[3], a[4]); exit(bad == 0 ? 0 : 1) }
         if what == "side" { sideCheck(); exit(bad == 0 ? 0 : 1) }
         if what == "pass" { passCheck(a[3], a[4], a.count > 5 ? a[5] : "links"); exit(bad == 0 ? 0 : 1) }
         if what == "own" { ownCheck(); exit(bad == 0 ? 0 : 1) }
@@ -153,6 +154,33 @@ enum LiveChecks {
         p.keys["center"] = .cleared; Store.shared.p = p; k.update(); press(); ok(got.isEmpty, "cleared keys do nothing")
     }
     /// A blocked test app gets a pass; it makes a new connection every half second.
+    /// An app nobody has answered for, trying hard to get online; then a loose program started by macOS itself, as something nasty would be. With the log on.
+    static func askCheck(_ app: String, _ to: String) {
+        log = to; FileManager.default.createFile(atPath: log, contents: nil); Journal.file = URL(fileURLWithPath: to + ".journal"); try? FileManager.default.removeItem(at: Journal.file)
+        var p = Prefs(); p.snapOn = false; p.mouseOn = false; p.barOn = false; p.mcOn = false; p.quitOn = false; p.menuIcon = false; p.netStays = false; p.askOn = true; p.logOn = true
+        p.askKnown = Newcomer.present().filter { !$0.contains("Check.app") }; Store.shared.p = p; Firewall.shared.update(); Journal.shared.set(true)
+        let bag = Store.shared.changed.sink { _ in Firewall.shared.update(); Ask.shared.update() }; wait(2.5) // not the whole engine, which also looks after the background copy
+        func launch() -> NSRunningApplication? {
+            let c = NSWorkspace.OpenConfiguration(); c.createsNewApplicationInstance = true; c.arguments = [log, "web", "hammer"]; c.activates = false; var t: NSRunningApplication?
+            NSWorkspace.shared.openApplication(at: URL(fileURLWithPath: app), configuration: c) { x, _ in DispatchQueue.main.async { t = x } }; for _ in 0..<50 where t == nil { wait(0.1) }; return t
+        }
+        guard let one = launch() else { ok(false, "the test app opens"); return }
+        var asked = 0.0; let t0 = Date(); for _ in 0..<60 where asked == 0 { wait(0.05); if Ask.shared.wants.contains(where: { $0.path == app }) { asked = Date().timeIntervalSince(t0) } }
+        ok(asked > 0, String(format: "asks about the new app, %.2f s after it opened", asked)); wait(9)
+        ok(said("got") == 0 && said("web loaded") == 0 && said("stopped") > 3, "before the answer nothing gets through: \(said("got")) of \(said("got") + said("stopped")) downloads, \(said("web loaded")) pages")
+        ok(Ask.shared.wants.filter { $0.path == app }.count == 1 && Ask.shared.wants.first?.maker == .nobody, "asked once, and says that nobody known signed it"); print("    asking about:", Ask.shared.wants.map(\.path))
+        Ask.shared.answer(app, .allow); wait(5); let got = said("got"); ok(got > 3, "after Allow it is online, without opening it again (\(got) downloads)"); kill(one.processIdentifier, SIGKILL); wait(0.5)
+        // The loose program
+        let loose = to + ".loose", label = "com.deskhandcheck.loose\(getpid())"; try? FileManager.default.removeItem(atPath: loose); try? FileManager.default.copyItem(atPath: (app as NSString).deletingLastPathComponent + "/Loose", toPath: loose) // Tests/loose.c, built next to the test app
+        func ctl(_ x: String...) { let t = Process(); t.executableURL = URL(fileURLWithPath: "/bin/launchctl"); t.arguments = x; try? t.run(); t.waitUntilExit() }
+        let page = to + ".page"; try? FileManager.default.removeItem(atPath: page); ctl("submit", "-l", label, "--", loose, page); wait(5)
+        ok(Ask.shared.wants.contains { $0.path == loose }, "asks about a loose program in the background"); let b = (try? Data(contentsOf: URL(fileURLWithPath: page)))?.count ?? 0; ok(b == 0, "which got nothing: \(b) bytes"); ctl("remove", label)
+        Ask.shared.answer(loose, .block); wait(0.3); ok(Store.shared.p.blocked.contains { $0.path == loose } && Ask.shared.wants.allSatisfy { $0.path != loose }, "Keep offline puts it on the list of blocked programs")
+        wait(3.5); Journal.shared.finish(); let v = Journal.load(), mine = v.filter { $0.path == app }
+        ok(mine.contains { $0.stopped } && mine.contains { !$0.stopped && !$0.host.isEmpty && $0.port == 443 }, "the log has both its stopped tries and where it went after"); ok(v.contains { $0.path == loose && $0.stopped }, "and the loose program")
+        print("    in the log:", v.count, "lines,", Set(v.map(\.name)).sorted().joined(separator: ", "), "| without an address:", v.filter { $0.host.isEmpty }.count, "| looks:", Journal.shared.looks)
+        for f in [loose, page, Journal.file.path] { try? FileManager.default.removeItem(atPath: f) }; Firewall.shared.stop(); _ = bag
+    }
     static func passCheck(_ app: String, _ to: String, _ kind: String) {
         log = to; FileManager.default.createFile(atPath: log, contents: nil)
         let ref = AppRef(url: URL(fileURLWithPath: app)); var p = Prefs()
@@ -347,8 +375,8 @@ enum LiveChecks {
         func wake() -> Int { var i = task_power_info_data_t(), n = mach_msg_type_number_t(MemoryLayout<task_power_info_data_t>.size / 4); _ = withUnsafeMutablePointer(to: &i) { p in p.withMemoryRebound(to: integer_t.self, capacity: Int(n)) { task_info(mach_task_self_, task_flavor_t(TASK_POWER_INFO), $0, &n) } }; return Int(i.task_interrupt_wakeups) }
         let bag = Store.shared.changed.sink { Engine.apply($0, Store.shared.p) }; var p = Prefs(); p.menuIcon = false; p.snapOn = false; p.mouseOn = false; p.barOn = false; p.mcOn = false; p.quitOn = false; p.netOn = false
         func rate(_ s: String) -> Double { wait(4); let w = wake(), c = clock(); wait(20); let r = Double(wake() - w) / 20; print(String(format: "    %@: %.2f wake-ups a second, %.3f%% processor, %.1f MB", s, r, Double(clock() - c) / Double(CLOCKS_PER_SEC) / 20 * 100, memory())); return r }
-        Store.shared.p = p; let off = rate("new features off"); p.blackBar = true; p.calendarOn = true; p.awakeIcon = true; Store.shared.p = p; Awake.shared.start(60); let on = rate("new features on")
-        ok(on < off + 0.5, "they cost nothing while nothing happens"); Awake.shared.stop(); _ = bag
+        Store.shared.p = p; let off = rate("new features off"); p.blackBar = true; p.calendarOn = true; p.awakeIcon = true; Store.shared.p = p; p.askKnown = Newcomer.present(); p.askOn = true; p.logOn = true; Journal.file = URL(fileURLWithPath: NSTemporaryDirectory() + "deskhand-still.log"); Store.shared.p = p; Awake.shared.start(60); let on = rate("new features on")
+        ok(on < off + 0.5 + Double(Journal.shared.looks) / 20 * 4, "they cost nothing while nothing connects"); Awake.shared.stop(); Firewall.shared.stop(); print("    lists of connections read in that time:", Journal.shared.looks); try? FileManager.default.removeItem(at: Journal.file); _ = bag
     }
     static func quietCheck(_ app: String) {
         func wake() -> Int { var i = task_power_info_data_t(), n = mach_msg_type_number_t(MemoryLayout<task_power_info_data_t>.size / 4); _ = withUnsafeMutablePointer(to: &i) { p in p.withMemoryRebound(to: integer_t.self, capacity: Int(n)) { task_info(mach_task_self_, task_flavor_t(TASK_POWER_INFO), $0, &n) } }; return Int(i.task_interrupt_wakeups) }

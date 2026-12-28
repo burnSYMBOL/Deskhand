@@ -108,6 +108,9 @@ struct Prefs: Codable, Equatable {
     var netNames = true // look up names for addresses in the list of connections
     var netStays = true // keep blocking while Deskhand is closed
     var blocked: [AppRef] = []
+    var askOn = false // hold a new app back until the user says yes
+    var askKnown: [String] = [] // where the programs are that were answered for, or were here before
+    var logOn = false
     var passes: [Pass] = [] // blocked apps that may go online for a while
     // Menu bar
     var blackBar = false
