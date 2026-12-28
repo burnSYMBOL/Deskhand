@@ -42,6 +42,7 @@ enum LiveChecks {
             for x in all where a.count < 4 || a[3...].contains(x.name) { let l = Uninstall.leftovers(of: x, among: all); print("\(x.name) [\(x.bundleID)]"); for p in l { print(p.sure ? "   + " : "   ? ", p.url.path.replacingOccurrences(of: NSHomeDirectory(), with: "~")); if p.sure { owner[p.url.path, default: []].append(x.name) } } }
             print("claimed by more than one app:"); for (k, v) in owner where v.count > 1 { print("   ", k, v) }; print(String(format: "%.1f s", Date().timeIntervalSince(t0))); exit(0)
         }
+        if what == "still" { stillCheck(); exit(bad == 0 ? 0 : 1) }
         if what == "job" { jobCheck(); exit(bad == 0 ? 0 : 1) }
         if what == "bar" { barCheck(a.count > 3 ? a[3] : "."); exit(bad == 0 ? 0 : 1) }
         if what == "side" { sideCheck(); exit(bad == 0 ? 0 : 1) }
@@ -341,6 +342,14 @@ enum LiveChecks {
         return Double(i.phys_footprint) / 1_048_576
     }
     /// macOS tells about changes, nothing is looked at while nothing happens, and closing the window gives its memory back.
+    /// What the black bar, calendar and keeping awake cost while nothing happens.
+    static func stillCheck() {
+        func wake() -> Int { var i = task_power_info_data_t(), n = mach_msg_type_number_t(MemoryLayout<task_power_info_data_t>.size / 4); _ = withUnsafeMutablePointer(to: &i) { p in p.withMemoryRebound(to: integer_t.self, capacity: Int(n)) { task_info(mach_task_self_, task_flavor_t(TASK_POWER_INFO), $0, &n) } }; return Int(i.task_interrupt_wakeups) }
+        let bag = Store.shared.changed.sink { Engine.apply($0, Store.shared.p) }; var p = Prefs(); p.menuIcon = false; p.snapOn = false; p.mouseOn = false; p.barOn = false; p.mcOn = false; p.quitOn = false; p.netOn = false
+        func rate(_ s: String) -> Double { wait(4); let w = wake(), c = clock(); wait(20); let r = Double(wake() - w) / 20; print(String(format: "    %@: %.2f wake-ups a second, %.3f%% processor, %.1f MB", s, r, Double(clock() - c) / Double(CLOCKS_PER_SEC) / 20 * 100, memory())); return r }
+        Store.shared.p = p; let off = rate("new features off"); p.blackBar = true; p.calendarOn = true; p.awakeIcon = true; Store.shared.p = p; Awake.shared.start(60); let on = rate("new features on")
+        ok(on < off + 0.5, "they cost nothing while nothing happens"); Awake.shared.stop(); _ = bag
+    }
     static func quietCheck(_ app: String) {
         func wake() -> Int { var i = task_power_info_data_t(), n = mach_msg_type_number_t(MemoryLayout<task_power_info_data_t>.size / 4); _ = withUnsafeMutablePointer(to: &i) { p in p.withMemoryRebound(to: integer_t.self, capacity: Int(n)) { task_info(mach_task_self_, task_flavor_t(TASK_POWER_INFO), $0, &n) } }; return Int(i.task_interrupt_wakeups) }
         var p = Prefs(); p.menuIcon = false; p.netOn = false; func m(_ s: String) { print("    \(s): \(String(format: "%.1f", memory())) MB") }
