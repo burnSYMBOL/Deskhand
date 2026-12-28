@@ -1,6 +1,8 @@
 using Avalonia;
 using Avalonia.Automation;
 using Avalonia.Controls;
+using Avalonia.Input;
+using Avalonia.Interactivity;
 using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Platform;
@@ -26,9 +28,12 @@ public sealed class MainWindow : Window
         ActualThemeVariantChanged += (_, _) => Refresh();
         Opened += (_, _) => { Refresh(); if (!Program.Headless) _tick.Start(); }; Closed += (_, _) => _tick.Stop();
         Activated += (_, _) => { if (_page == "Mouse") Refresh(); }; // back from Windows' settings
+        AddHandler(KeyDownEvent, KeyPressed, RoutingStrategies.Tunnel); AddHandler(KeyUpEvent, KeyLetGo, RoutingStrategies.Tunnel);
+        Deactivated += (_, _) => { if (_rec != null) { StopRecording(); Refresh(); } }; Closed += (_, _) => { StopRecording(); Input.TakenChanged -= KeysMoved; }; Input.TakenChanged += KeysMoved;
         Refresh();
     }
-    public void Go(string page) { _page = page; _scroll = 0; Refresh(); }
+    void KeysMoved() => Dispatcher.UIThread.Post(() => { if (_page == "Windows" && _rec == null) Refresh(); });
+    public void Go(string page) { StopRecording(); _recTrouble = null; _swap = null; _page = page; _scroll = 0; Refresh(); }
 
     public void Refresh()
     {
@@ -116,23 +121,16 @@ public sealed class MainWindow : Window
         var top = new Grid { ColumnDefinitions = new("*,16,250") }; top.Children.Add(Ui.Stage(desk, 250)); Grid.SetColumn(ways, 2); top.Children.Add(ways);
         var gapText = Ui.T($"{P.Gap:0} px", 12, c: Ui.B(Ui.Soft)); gapText.Width = 40; var gap = new Slider { Minimum = 0, Maximum = 24, TickFrequency = 2, IsSnapToTickEnabled = true, Value = P.Gap, Width = 160 }; AutomationProperties.SetName(gap, "Space around windows");
         gap.ValueChanged += (_, _) => { gapText.Text = $"{gap.Value:0} px"; Set(p => p.Gap = gap.Value); };
-        var keys = new Grid { ColumnDefinitions = new("*,8,*"), Margin = new(8, 0, 8, 10) }; int i = 0;
-        foreach (var k in Input.Shortcuts)
-        {
-            if (i % 2 == 0) keys.RowDefinitions.Add(new(GridLength.Auto));
-            bool taken = Input.Taken.Contains(k.Spot);
-            var c = new Border { CornerRadius = new(6), Padding = new(9, 7), Background = Brushes.Transparent, Child = Ui.Split(Ui.Row(10, new SpotIcon(k.Spot), Ui.T(k.Spot.Label(), 12.5)), Ui.T(taken ? "Not available" : Input.Keys(k.Spot), 12, FontWeight.Medium, Ui.B(Ui.Soft))) };
-            c.PointerEntered += (_, _) => { c.Background = Ui.B(Ui.Brand, .14); desk.Hold = k.Spot; }; c.PointerExited += (_, _) => { c.Background = Brushes.Transparent; desk.Hold = null; };
-            Grid.SetColumn(c, i % 2 * 2); Grid.SetRow(c, i / 2); keys.Children.Add(c); i++;
-        }
         var all = Ui.Col(16, Head("Windows", "Swipe a title bar with two fingers, or use the keyboard."), top,
             Ui.CardOf(Ui.Option("Swipe on title bars", null, P.SwipeOn, v => Set(p => p.SwipeOn = v)),
                 Ui.Line2("Swiping down", null, Ui.Pick("Swiping down", ["Puts it back", "Minimizes it"], P.DownMinimizes ? 1 : 0, n => Set(p => p.DownMinimizes = n == 1, true))),
                 Ui.Option("The mouse wheel works on title bars too", "Up maximizes, down puts it back", P.WheelOnBar, v => Set(p => p.WheelOnBar = v)),
-                Ui.Option("Resize neighbors together", "Drag the line between two windows. Hold Alt to size just one", P.SeamOn, v => Set(p => p.SeamOn = v)),
+                Ui.Option("Resize neighbors together", "Drag the line between two windows", P.SeamOn, v => Set(p => p.SeamOn = v)),
+                Ui.Line2("Hold this to size just one of them", null, Ui.Pick("Hold this to size just one of them", Enum.GetNames<HeldKey>(), (int)P.SeamKey, n => Set(p => p.SeamKey = (HeldKey)n))),
                 Ui.Option("Offer a window for the other half", "After one window takes a half, pick what goes beside it", P.PickerOn, v => Set(p => p.PickerOn = v)),
                 Ui.Line2("Space around windows", null, Ui.Row(8, gap, gapText))),
-            Ui.Box(Ui.Col(0, Ui.Option("Keyboard shortcuts", null, P.HotkeysOn, v => Set(p => p.HotkeysOn = v)), keys)),
+            KeysCard(desk),
+            Ui.T("Never use it in", 13, FontWeight.SemiBold), AppList(P.SnapSkips, (p, l) => p.SnapSkips = l, "It works in every app. Add one to turn off swipes, shared lines and shortcuts there."),
             Ui.Note("Dragging a window to a screen edge is built into Windows and keeps working. Apps running as administrator can't be moved."));
         return all;
     }
@@ -169,14 +167,14 @@ public sealed class MainWindow : Window
         }
         return Ui.Col(16, Head("Text bar", "Select text in any app and a small bar appears next to it."), Ui.Stage(BarArt(), 150),
             Ui.Split(Ui.T("Buttons", 13, FontWeight.SemiBold), Ui.Push("New button", () => Edit(new BarButton { Custom = true }), icon: "plus")), Ui.CardOf([.. rows]),
-            Ui.T("Never show it in", 13, FontWeight.SemiBold), AppList(P.BarSkips, "It shows in every app. Password fields are always skipped."));
+            Ui.T("Never show it in", 13, FontWeight.SemiBold), AppList(P.BarSkips, (p, l) => p.BarSkips = l, "It shows in every app. Password fields are always skipped."));
     }
-    Control AppList(List<AppRef> list, string empty)
+    Control AppList(List<AppRef> list, Action<Prefs, List<AppRef>> set, string empty)
     {
         var rows = new List<Control>();
         if (list.Count == 0) rows.Add(new Border { Padding = new(16), Child = Ui.Note(empty) });
-        foreach (var a in list) { var x = Ui.Plain(Ui.Icon("x", 14, Ui.B(Ui.Soft), 2.4), "Remove " + a.Name, () => Set(_ => list.Remove(a), true)); x.Width = x.Height = 28; rows.Add(new Border { Padding = new(14, 7), Child = Ui.Split(Ui.Row(11, Ui.AppIcon(a.Path, 26), Ui.T(a.Name)), x) }); }
-        var add = AddApp("Add app", a => Set(_ => { if (!list.Any(o => o.Same(a))) list.Add(a); }, true)); add.HorizontalAlignment = HorizontalAlignment.Left; add.Margin = new(12); rows.Add(add);
+        foreach (var a in list) { var x = Ui.Plain(Ui.Icon("x", 14, Ui.B(Ui.Soft), 2.4), "Remove " + a.Name, () => Set(p => set(p, [.. list.Where(o => !o.Same(a))]), true)); x.Width = x.Height = 28; rows.Add(new Border { Padding = new(14, 7), Child = Ui.Split(Ui.Row(11, Ui.AppIcon(a.Path, 26), Ui.T(a.Name)), x) }); }
+        var add = AddApp("Add app", a => Set(p => { if (!list.Any(o => o.Same(a))) set(p, [.. list, a]); }, true)); add.HorizontalAlignment = HorizontalAlignment.Left; add.Margin = new(12); rows.Add(add);
         return Ui.CardOf([.. rows]);
     }
     Button AddApp(string text, Action<AppRef> add)
@@ -296,6 +294,88 @@ public sealed class MainWindow : Window
     {
         var P = Prefs.Now; var quit = Ui.Push("Quit Deskhand", () => (Application.Current?.ApplicationLifetime as Avalonia.Controls.ApplicationLifetimes.IClassicDesktopStyleApplicationLifetime)?.Shutdown());
         return Ui.Col(16, Head("General", null), Ui.CardOf(Ui.Option("Open when I sign in", null, StartUp.On, StartUp.Set), Ui.Option("Show an icon by the clock", P.Tray ? null : "Open Deskhand again to see this window", P.Tray, v => Set(p => p.Tray = v, true))),
+            Ui.CardOf(Ui.Line2("Accent color", "Also colors the bar next to selected text", AccentPicker())),
             Ui.Split(Ui.Note("Deskhand " + Program.Version), quit));
+    }
+    Control AccentPicker()
+    {
+        var row = Ui.Row(7); var now = Prefs.Now.Accent;
+        foreach (var (name, hex) in Accent.Choices)
+        {
+            bool on = hex == now;
+            var dot = Ui.Plain(new Border { Width = 22, Height = 22, CornerRadius = new(11), Background = Ui.B(Accent.Read(hex)!.Value), BorderBrush = Ui.B(Ui.Text, .15), BorderThickness = new(1), Child = on ? Ui.Icon("check", 12, Brushes.White, 3.2).Mid() : null }, name, () => Set(p => p.Accent = hex, true));
+            dot.Padding = new(2); dot.CornerRadius = new(15); dot.BorderThickness = new(2); dot.BorderBrush = on ? Ui.B(Ui.Brand) : Brushes.Transparent; ToolTip.SetTip(dot, name); row.Children.Add(dot);
+        }
+        bool own = !Accent.Choices.Any(c => c.Hex == now);
+        if (own) row.Children.Add(new Border { Width = 22, Height = 22, CornerRadius = new(11), Background = Ui.B(Accent.Read(now) ?? Ui.Deep), BorderBrush = Ui.B(Ui.Text, .25), BorderThickness = new(1), Margin = new(4, 0, 0, 0) });
+        var any = Ui.Push("Any color", () => PickColor()); any.Height = 28; any.Padding = new(11, 0); any.Margin = new(5, 0, 0, 0); row.Children.Add(any);
+        if (own) { var back = Ui.Push("Reset", () => Set(p => p.Accent = Accent.First, true)); back.Height = 28; back.Padding = new(11, 0); row.Children.Add(back); }
+        return row;
+    }
+    internal Window PickColor()
+    {
+        var c = Accent.Read(Prefs.Now.Accent) ?? Ui.Deep;
+        var w = new Window { Title = "Accent color", Width = 400, SizeToContent = SizeToContent.Height, CanResize = false, WindowStartupLocation = WindowStartupLocation.CenterOwner, Background = Ui.B(Ui.Page), Icon = Icon, ShowInTaskbar = false };
+        var field = new ColorField(c); var code = new TextBox { Text = Accent.Text(c), MaxLength = 7, Width = 110 }; AutomationProperties.SetName(code, "Color code");
+        var look = new Border { CornerRadius = new(8), Height = 34, Padding = new(16, 0), Child = Ui.T("Cut   Copy   Paste", 13, FontWeight.Medium, Brushes.White).Mid() };
+        void Look() => look.Background = Ui.B(new Accent(Accent.Text(c)).Fill); Look();
+        field.Picked += x => { c = x; code.Text = Accent.Text(x); Look(); };
+        var use = Ui.Push("Use this color", () => { c = Accent.Read(code.Text) ?? c; w.Close(); Set(p => p.Accent = Accent.Text(c), true); }, true); use.IsDefault = true; var cancel = Ui.Push("Cancel", w.Close); cancel.IsCancel = true;
+        code.TextChanged += (_, _) => { var x = Accent.Read(code.Text); use.IsEnabled = x != null; use.Opacity = x != null ? 1 : .45; if (x is { } v && v != c) { c = v; field.Show(v); Look(); } };
+        w.Content = new Border { Padding = new(22), Child = Ui.Col(16, field, Ui.Split(code, look), Ui.Split(new Panel(), Ui.Row(8, cancel, use))) };
+        if (Program.Headless) w.Show(); else w.ShowDialog(this);
+        return w;
+    }
+
+    // ---- Shortcuts ----
+    Spot? _rec; string? _recTrouble; (Spot To, Spot From, Combo Keys)? _swap; TextBlock? _recText;
+    void Record(Spot? s) { _rec = s; _recTrouble = null; _swap = null; Input.Paused = s != null; Refresh(); }
+    void StopRecording() { _rec = null; Input.Paused = false; }
+    void KeyPressed(object? sender, KeyEventArgs e)
+    {
+        if (_rec is not { } s) return;
+        e.Handled = true; uint held = Combo.Held(e.KeyModifiers), code = Combo.Code(e.Key);
+        held |= e.Key switch { Key.LeftAlt or Key.RightAlt => 1u, Key.LeftCtrl or Key.RightCtrl => 2u, Key.LeftShift or Key.RightShift => 4u, Key.LWin or Key.RWin => 8u, _ => 0 };
+        if (code == 0) { if (_recText != null && held != 0) _recText.Text = Combo.Signs(held); return; }
+        var c = new Combo(code, held);
+        if (c == new Combo(0x1B, 0)) { StopRecording(); _recTrouble = null; Refresh(); }
+        else if (c.Mods == 0 && c.Key is 0x08 or 0x2E) { StopRecording(); _recTrouble = null; Set(p => p.Own(s, Combo.Cleared), true); }
+        else if (Shortcuts.Problem(c) is { } no) { _recTrouble = no; Refresh(); } // keeps listening
+        else if (Shortcuts.Twin(s, c, Prefs.Now) is { } other) { StopRecording(); _recTrouble = null; _swap = (s, other, c); Refresh(); }
+        else { StopRecording(); _recTrouble = null; Set(p => p.Own(s, c), true); }
+    }
+    void KeyLetGo(object? sender, KeyEventArgs e) { if (_rec == null) return; e.Handled = true; if (_recText != null) _recText.Text = Combo.Held(e.KeyModifiers) is > 0 and var m ? Combo.Signs(m) : "Press keys"; }
+
+    Control KeysCard(DeskScene desk)
+    {
+        var P = Prefs.Now; var keys = new Grid { ColumnDefinitions = new("*,8,*"), Margin = new(8, 0, 8, 10) }; int i = 0; _recText = null;
+        foreach (var k in Shortcuts.All)
+        {
+            if (i % 2 == 0) keys.RowDefinitions.Add(new(GridLength.Auto));
+            var s = k.Spot; bool on = _rec == s; var c = Shortcuts.For(s, P); var twin = c is { } x ? Shortcuts.Twin(s, x, P) : null; bool taken = c != null && Input.Taken.Contains(s);
+            var text = Ui.T(on ? "Press keys" : c?.Label ?? "None", 12, FontWeight.Medium, on ? Brushes.White : Ui.B(twin != null || taken ? Ui.Stop : c == null ? Ui.Soft : Ui.Text)); if (on) _recText = text;
+            var b = Ui.Plain(text, "Keys for " + s.Label(), () => Record(on ? null : s)); b.Height = 25; b.MinWidth = 46; b.Padding = new(9, 0); b.CornerRadius = new(6); b.Background = on ? Ui.B(Ui.Deep) : Ui.B(Ui.Text, .08);
+            ToolTip.SetTip(b, twin is { } t ? $"“{t.Label()}” has the same keys" : taken ? "Windows or another app has these keys" : "Click to change");
+            var right = Ui.Row(4);
+            if (P.Keys.ContainsKey(s) && !on) { var back = Ui.Plain(Ui.Icon("back", 13, Ui.B(Ui.Soft), 2.4), "Reset " + s.Label(), () => { Record(null); Set(p => p.Own(s, null), true); }); back.Width = back.Height = 24; ToolTip.SetTip(back, "Back to the original keys"); right.Children.Add(back); }
+            right.Children.Add(b);
+            var row = new Border { CornerRadius = new(6), Padding = new(9, 4, 5, 4), Background = Brushes.Transparent, Child = Ui.Split(Ui.Row(10, new SpotIcon(s), Ui.T(s.Label(), 12.5)), right) };
+            row.PointerEntered += (_, _) => { row.Background = Ui.B(Ui.Brand, .14); desk.Hold = s; }; row.PointerExited += (_, _) => { row.Background = Brushes.Transparent; desk.Hold = null; };
+            Grid.SetColumn(row, i % 2 * 2); Grid.SetRow(row, i / 2); keys.Children.Add(row); i++;
+        }
+        var lead = Ui.Row(5);
+        foreach (var (mask, name) in Combo.Order)
+        {
+            bool on = (P.Lead & mask) != 0; uint next = P.Lead ^ mask; bool ok = Shortcuts.GoodLead(next);
+            var b = Ui.Plain(Ui.T(name, 12, FontWeight.Medium, on ? Brushes.White : null), "Start with " + name, () => { if (ok) { Record(null); Set(p => p.Lead = next, true); } });
+            b.Height = 27; b.Padding = new(10, 0); b.CornerRadius = new(6); b.Background = on ? Ui.B(Ui.Deep) : Ui.B(Ui.Text, .08); if (!ok) ToolTip.SetTip(b, on ? "At least two keys are needed: add another one first" : "Three keys at most"); lead.Children.Add(b);
+        }
+        var reset = Ui.Push("Reset all shortcuts", () => { Record(null); Set(p => { p.Keys = []; p.Lead = Shortcuts.FirstLead; }, true); }); reset.Height = 28; reset.IsEnabled = P.Keys.Count > 0 || P.Lead != Shortcuts.FirstLead; reset.Opacity = reset.IsEnabled ? 1 : .45;
+        var top = Ui.Col(0, Ui.Option("Keyboard shortcuts", "Click the keys of an action, then press new ones", P.HotkeysOn, v => Set(p => p.HotkeysOn = v)));
+        if (_swap is { } w) top.Children.Add(Pad(Ui.Notice("alert", $"{w.Keys.Label} already belongs to “{w.From.Label()}”.", Ui.Warn, $"Use it for “{w.To.Label()}”", () => { _swap = null; Set(p => { p.Own(w.From, Combo.Cleared); p.Own(w.To, w.Keys); }, true); })));
+        else if (_recTrouble != null) top.Children.Add(Pad(Ui.Notice("alert", _recTrouble, Ui.Warn)));
+        top.Children.Add(keys);
+        return Ui.CardOf(top, Ui.Line2("Start every shortcut with", "Two or three keys. Shortcuts you changed yourself stay as they are", lead), new Border { Padding = new(16, 9), Child = Ui.Split(Ui.Note("While choosing: Backspace removes the keys, Esc keeps the old ones"), reset) });
+        static Control Pad(Control c) { c.Margin = new(8, 0, 8, 10); return c; }
     }
 }

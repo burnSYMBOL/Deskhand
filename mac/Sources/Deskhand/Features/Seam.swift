@@ -70,17 +70,19 @@ final class SeamDrag {
 
     static func windows() -> [(win: Seam.Win, covers: Bool)] {
         let me = ProcessInfo.processInfo.processIdentifier, screens = NSScreen.screens.map(\.frame.size)
+        var left: [pid_t: Bool] = [:] // asked once for each app
+        func skips(_ p: pid_t) -> Bool { if let k = left[p] { return k }; let k = Snapper.skips(p); left[p] = k; return k }
         return ScreenWindow.list().compactMap { w in
             guard w.alpha > 0.05 else { return nil }
             if w.layer != 0, w.pid == me || screens.contains(where: { w.frame.width >= $0.width * 0.95 && w.frame.height >= $0.height * 0.9 }) { return nil }
-            return (Seam.Win(id: w.id, pid: w.pid, frame: w.frame), w.layer != 0)
+            return (Seam.Win(id: w.id, pid: w.pid, frame: w.frame), w.layer != 0 || skips(w.pid))
         }
     }
     private static var on: Bool { let p = Store.shared.now; return p.snapOn && p.seamOn && !MissionControl.shared.showing }
 
     // MARK: Mouse events. True keeps the event from the app.
 
-    /// Hold Option to size just the one window.
+    /// Hold a key (Option, unless changed) to size just the one window.
     func down(_ p: CGPoint, alone: Bool) -> Bool {
         guard Self.on, !alone, let s = Seam.find(at: p, in: Self.windows(), gap: Store.shared.now.gap) else { return false }
         lock.lock(); defer { lock.unlock() }
@@ -215,5 +217,6 @@ final class SeamLine {
     }
 }
 struct SeamLineView: View {
+    @ObservedObject var paint = Store.shared // redraws when the accent color changes
     var body: some View { Capsule().fill(Color.brand).overlay(Capsule().strokeBorder(.white.opacity(0.9), lineWidth: 1.5)) }
 }

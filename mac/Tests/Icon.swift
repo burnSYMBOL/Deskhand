@@ -6,7 +6,7 @@ NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
 func c(_ h: UInt32, _ a: CGFloat = 1) -> NSColor { NSColor(srgbRed: CGFloat(h >> 16 & 255) / 255, green: CGFloat(h >> 8 & 255) / 255, blue: CGFloat(h & 255) / 255, alpha: a) }
 let m: CGFloat = square ? 24 : 100, box = NSRect(x: m, y: m, width: S - 2 * m, height: S - 2 * m), k = box.width / 824
 let bg = NSBezierPath(roundedRect: box, xRadius: 185 * k, yRadius: 185 * k)
-NSGradient(starting: c(0x17806D), ending: c(0x0A3B34))!.draw(in: bg, angle: -70)
+NSGradient(starting: c(0x2F74FF), ending: c(0x0A2A86))!.draw(in: bg, angle: -70)
 bg.addClip()
 func window(_ r: NSRect, _ bar: UInt32, _ body: UInt32, _ lines: UInt32) {
     NSGraphicsContext.saveGraphicsState()
@@ -20,7 +20,7 @@ func window(_ r: NSRect, _ bar: UInt32, _ body: UInt32, _ lines: UInt32) {
 }
 func at(_ x: CGFloat, _ y: CGFloat, _ w: CGFloat, _ h: CGFloat) -> NSRect { NSRect(x: box.minX + x * k, y: box.minY + y * k, width: w * k, height: h * k) }
 window(at(116, 196, 280, 400), 0xF2B14A, 0xFFF6E6, 0xEBCB93)
-window(at(428, 196, 280, 400), 0x54D9C0, 0xF4FBF9, 0xA9DDD2)
+window(at(428, 196, 280, 400), 0x7DB0FF, 0xF5F8FF, 0xB3CDF7)
 // The swipe that put them there.
 let a = NSBezierPath(); a.lineWidth = 34 * k; a.lineCapStyle = .round; a.lineJoinStyle = .round
 let t = at(568, 632, 0, 0).origin

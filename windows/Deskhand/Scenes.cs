@@ -35,23 +35,23 @@ sealed class DeskScene : Control
         var screen = new Rect(ox, oy, w, h);
         using (c.PushClip(new RoundedRect(screen, w * .02)))
         {
-            c.FillRectangle(new LinearGradientBrush { StartPoint = RelativePoint.TopLeft, EndPoint = RelativePoint.BottomRight, GradientStops = { new(Color.Parse("#1D5B52"), 0), new(Color.Parse("#0E302C"), 1) } }, screen);
+            c.FillRectangle(new LinearGradientBrush { StartPoint = RelativePoint.TopLeft, EndPoint = RelativePoint.BottomRight, GradientStops = { new(Accent.Now.DeskTop, 0), new(Accent.Now.DeskBottom, 1) } }, screen);
             Rect Place(Rect u, double gap) => new Rect(ox + u.X * w, oy + u.Y * (h - bar), u.Width * w, u.Height * (h - bar)).Deflate(gap);
             Spot? mate = Now switch { Spot.Left => Spot.Right, Spot.Right => Spot.Left, Spot.RightTwoThirds => Spot.LeftThird, Spot.LeftTwoThirds => Spot.RightThird, _ => null };
             double g = Math.Max(2, w * .009);
             if (mate is { } m) Mini(c, Place(Unit(m), g), Color.Parse("#F4C27A"), k);
-            Mini(c, Place(_now, Now == Spot.Full ? g * (1 - k) : g), Color.Parse("#54D9C0"), 1);
+            Mini(c, Place(_now, Now == Spot.Full ? g * (1 - k) : g), Accent.Now.Window, 1);
             c.FillRectangle(new SolidColorBrush(Colors.Black, .45), new(ox, oy + h - bar, w, bar));
-            double s = bar * .5; for (int i = 0; i < 6; i++) c.DrawRectangle(new SolidColorBrush(i == 0 ? Color.Parse("#54D9C0") : Colors.White, .45 + .08 * (i % 3)), null, new Rect(ox + w / 2 + (i - 3) * s * 1.6, oy + h - bar + (bar - s) / 2, s, s), s * .2, s * .2);
+            double s = bar * .5; for (int i = 0; i < 6; i++) c.DrawRectangle(new SolidColorBrush(i == 0 ? Accent.Now.Window : Colors.White, .45 + .08 * (i % 3)), null, new Rect(ox + w / 2 + (i - 3) * s * 1.6, oy + h - bar + (bar - s) / 2, s, s), s * .2, s * .2);
         }
     }
     public static void Mini(DrawingContext c, Rect r, Color tint, double a)
     {
         double u = Math.Min(r.Width, r.Height * 1.4) / 100;
         using var _ = c.PushOpacity(a); using var __ = c.PushClip(new RoundedRect(r, 3.5 * u));
-        c.FillRectangle(new SolidColorBrush(Color.Parse("#F7FAF9")), r);
+        c.FillRectangle(new SolidColorBrush(Color.Parse("#F8F9FB")), r);
         c.FillRectangle(new SolidColorBrush(tint, .45), new(r.X, r.Y, r.Width, 12 * u));
-        var pen = new Pen(new SolidColorBrush(Color.Parse("#33413E")), 1.1 * u); double y = r.Y + 6 * u, x = r.Right - 8 * u, q = 2.2 * u;
+        var pen = new Pen(new SolidColorBrush(Color.Parse("#343A46")), 1.1 * u); double y = r.Y + 6 * u, x = r.Right - 8 * u, q = 2.2 * u;
         c.DrawLine(pen, new(x - q, y - q), new(x + q, y + q)); c.DrawLine(pen, new(x + q, y - q), new(x - q, y + q));
         c.DrawRectangle(null, pen, new Rect(x - 12 * u - q, y - q, 2 * q, 2 * q)); c.DrawLine(pen, new(x - 24 * u - q, y), new(x - 24 * u + q, y));
         c.DrawRectangle(new SolidColorBrush(tint), null, new Rect(r.X + 8 * u, r.Y + 20 * u, r.Width * .5, 6 * u), 3 * u, 3 * u);
@@ -67,7 +67,7 @@ sealed class SpotIcon(Spot s) : Control
     {
         c.DrawRectangle(null, new Pen(Ui.B(Ui.Soft)), new Rect(.5, .5, 23, 16), 2.5, 2.5);
         if (s.Part() is { } p) c.DrawRectangle(Ui.B(Ui.Brand), null, new Rect(2 + 20 * p.X, 2 + 13 * p.Y, 20 * p.W, 13 * p.H), 1.5, 1.5);
-        else { var pen = new Pen(Ui.B(Ui.Brand), 1.8, lineCap: PenLineCap.Round); if (s == Spot.Pair) c.DrawLine(pen, new(12, 4), new(12, 13)); else if (s == Spot.Center) c.DrawEllipse(Ui.B(Ui.Brand), null, new Point(12, 8.5), 2.5, 2.5); else { bool r = s == Spot.NextScreen; double d = r ? 1 : -1; c.DrawLine(pen, new(12 - 4 * d, 8.5), new(12 + 4 * d, 8.5)); c.DrawLine(pen, new(12 + 4 * d, 8.5), new(12 + d, 5.5)); c.DrawLine(pen, new(12 + 4 * d, 8.5), new(12 + d, 11.5)); } }
+        else { var pen = new Pen(Ui.B(Ui.Brand), 1.8, lineCap: PenLineCap.Round); if (s == Spot.Pair) c.DrawLine(pen, new(12, 4), new(12, 13)); else if (s == Spot.Minimize) c.DrawLine(pen, new(8, 11.5), new(16, 11.5)); else if (s == Spot.Center) c.DrawEllipse(Ui.B(Ui.Brand), null, new Point(12, 8.5), 2.5, 2.5); else { bool r = s == Spot.NextScreen; double d = r ? 1 : -1; c.DrawLine(pen, new(12 - 4 * d, 8.5), new(12 + 4 * d, 8.5)); c.DrawLine(pen, new(12 + 4 * d, 8.5), new(12 + d, 5.5)); c.DrawLine(pen, new(12 + 4 * d, 8.5), new(12 + d, 11.5)); } }
     }
 }
 

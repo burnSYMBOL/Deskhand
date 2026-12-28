@@ -55,18 +55,21 @@ static class StartUp
 public sealed class App : Application
 {
     MainWindow? _w; TrayIcon? _tray;
+    readonly ColorPaletteResources _dark = new() { RegionColor = Avalonia.Media.Color.Parse("#15171C") }, _light = new() { RegionColor = Avalonia.Media.Color.Parse("#F4F5F7") };
+    /// <summary>Sliders, lists and text boxes follow the accent color too.</summary>
+    void Paint() { var a = Accent.Now; if (_dark.Accent != a.FillDark) _dark.Accent = a.FillDark; if (_light.Accent != a.Fill) _light.Accent = a.Fill; }
     public override void Initialize()
     {
         Name = "Deskhand"; RequestedThemeVariant = ThemeVariant.Default;
-        var accent = Avalonia.Media.Color.Parse("#0A6B5C");
-        Styles.Add(new FluentTheme { Palettes = { [ThemeVariant.Dark] = new ColorPaletteResources { Accent = accent, RegionColor = Avalonia.Media.Color.Parse("#141A19") }, [ThemeVariant.Light] = new ColorPaletteResources { Accent = accent, RegionColor = Avalonia.Media.Color.Parse("#F3F5F4") } } });
+        Styles.Add(new FluentTheme { Palettes = { [ThemeVariant.Dark] = _dark, [ThemeVariant.Light] = _light } });
+        Paint(); Prefs.Changed += Paint;
     }
     public override void OnFrameworkInitializationCompleted()
     {
         base.OnFrameworkInitializationCompleted();
         if (ApplicationLifetime is not IClassicDesktopStyleApplicationLifetime life) return;
         Dispatcher.UIThread.UnhandledException += (_, e) => { Program.Log("Window: " + e.Exception); e.Handled = true; };
-        Prefs.Load();
+        Prefs.Load(); Paint();
         if (StartUp.On) StartUp.Set(true); // the program may have been moved since
         Input.Start(); Tray(); Prefs.Changed += Tray;
         new Thread(() => { while (Program.ShowSignal!.WaitOne()) Dispatcher.UIThread.Post(() => Open()); }) { IsBackground = true }.Start();

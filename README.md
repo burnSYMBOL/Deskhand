@@ -6,7 +6,10 @@ One small app for windows, scrolling, selected text and internet access. Two nat
 |---|---|---|
 | Swipe a title bar with two fingers: up fills the screen, left or right takes half, down puts it back | yes, the Dock stays visible | yes, up maximizes |
 | Keyboard shortcuts for halves, corners, thirds, fill and almost fill | yes (⌃⌥A almost fills) | yes (Ctrl Alt A almost maximizes) |
-| Drag the line between neighboring windows to size them together | yes, Option sizes just one | yes, Alt sizes just one |
+| Every shortcut can be changed, cleared or reset, and so can the keys that start them all | yes | yes |
+| Any accent color, Electric blue at first; the bar next to selected text follows it | yes | yes |
+| Lists of apps where the window features or the text bar stay off | yes | yes |
+| Drag the line between neighboring windows to size them together | yes, Option (or another key) sizes just one | yes, Alt (or another key) sizes just one |
 | Mouse wheel turns the usual way while the trackpad keeps its own direction | yes | finds and fixes mice set backward |
 | Pointer speed | only for mice, put back when Deskhand quits | Windows' own setting |
 | Smooth scrolling for wheels that move in steps (off until switched on) | yes | yes |
@@ -27,6 +30,7 @@ One small app for windows, scrolling, selected text and internet access. Two nat
     Deskhand.app/Contents/MacOS/Deskhand --checks          # logic
     mac/Tests/guard.sh <Deskhand.app> <test app>           # blocking goes on when Deskhand is closed or crashes
     Deskhand --live own                                    # Deskhand's own window snaps and its page follows
+    Deskhand --live keys                                   # changed shortcuts and apps left alone; moves nothing
     Deskhand --live <what> <test app> <log>                # real windows; only starts when the Mac has been idle for a minute
     dotnet windows/tools/Checks/bin/Release/net10.0/Checks.dll <folder>   # logic, clicks and page pictures, off-screen
 

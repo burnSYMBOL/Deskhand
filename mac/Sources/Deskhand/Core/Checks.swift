@@ -61,7 +61,32 @@ enum Checks {
         if let flat { ok(flat.moved(CGRect(x: 0, y: 548, width: 9, height: 503), isFirst: false, by: -40) == CGRect(x: 0, y: 508, width: 9, height: 543), "sideways too") }
         ok(Seam.limit(-900, first: [(855, 300)], second: [(855, 120)]) == -555 && Seam.limit(900, first: [(855, 300)], second: [(855, 120), (855, 400)]) == 455 && Seam.limit(30, first: [(855, 300)], second: [(855, 120)]) == 30, "no window gets smaller than it can")
         ok(Spot.almost.frame(in: a, gap: 0).map { abs($0.midX - a.midX) < 1.5 && abs($0.midY - a.midY) < 1.5 && abs($0.width - a.width * 0.9) < 2 } == true, "almost full is centered")
-        ok(Set(HotKeys.all.map { "\($0.code) \($0.command)" }).count == HotKeys.all.count, "every shortcut is different")
+        // Shortcuts
+        var k = Prefs(); func label(_ s: Spot) -> String { HotKeys.combo(s, k)?.label ?? "-" }
+        ok(HotKeys.all.allSatisfy { x in HotKeys.combo(x.spot, k).map { HotKeys.twin(x.spot, $0, k) == nil } ?? true } && HotKeys.all.count == Spot.allCases.count, "every action has its own keys")
+        ok(label(.almost) == "⌃⌥A" && label(.full) == "⌃⌥↩" && label(.nextScreen) == "⌃⌥⌘→" && label(.minimize) == "-", "the keys it comes with")
+        k.lead = 0x1000 | 0x100; ok(label(.left) == "⌃⌘←" && label(.nextScreen) == "⌃⇧⌘→", "other keys to start with: \(label(.nextScreen))")
+        for m in 0..<16 { let l = Combo.order.enumerated().reduce(0) { $0 | (m >> $1.offset & 1 == 1 ? $1.element.mask : 0) }; guard HotKeys.goodLead(l) else { continue }; k.lead = l; ok(HotKeys.all.allSatisfy { x in HotKeys.combo(x.spot, k).map { HotKeys.twin(x.spot, $0, k) == nil } ?? true }, "no doubles starting with \(Combo.signs(l))") }
+        ok(!HotKeys.goodLead(0x200) && !HotKeys.goodLead(0x100) && !HotKeys.goodLead(0x1B00), "one key or all four can't start shortcuts")
+        k = Prefs(); k.keys["left"] = Combo(code: 0x31, mods: 0x1800); k.keys["right"] = .cleared; k.lead = 0x1000 | 0x100
+        ok(label(.left) == "⌃⌥Space" && label(.right) == "-" && label(.top) == "⌃⌘↑", "own keys stay, cleared ones stay cleared"); ok(HotKeys.twin(.full, Combo(code: 0x31, mods: 0x1800), k) == .left, "finds who has the keys")
+        if let d = try? JSONEncoder().encode(k) { ok(Store.read(d) == k, "own keys are saved") }
+        ok(HotKeys.problem(Combo(code: 8, mods: 0), system: []) != nil && HotKeys.problem(Combo(code: 8, mods: 0x200), system: []) != nil && HotKeys.problem(Combo(code: 8, mods: 0x100), system: []) != nil, "keys that would break typing or copying are refused")
+        ok(HotKeys.problem(Combo(code: 8, mods: 0x1800), system: []) == nil && HotKeys.problem(Combo(code: 0x60, mods: 0), system: []) == nil && HotKeys.problem(Combo(code: 0x31, mods: 0x800), system: [Combo(code: 0x31, mods: 0x800)]) != nil, "good ones, a function key alone, and one macOS has")
+        ok(HeldKey.shift.held(.maskShift) && !HeldKey.option.held(.maskShift), "held keys")
+        // Apps left alone
+        let me = NSRunningApplication.current, was: Prefs = Store.shared.p
+        let listed = AppRef(name: "A", path: "/Applications/A.app", bundleID: "a.b"), bare = AppRef(name: "B", path: "/x/B.app", bundleID: "")
+        ok(listed.matches(id: "a.b", path: nil) && listed.matches(id: "zz", path: "/Applications/A.app") && !listed.matches(id: "zz", path: "/other") && !listed.matches(id: nil, path: nil) && bare.matches(id: nil, path: "/x/B.app"), "finds an app on a list")
+        ok(!Snapper.skips(me.processIdentifier), "nothing is left alone at first")
+        Store.shared.p.snapSkips = [AppRef(name: "me", path: me.bundleURL?.path ?? me.executableURL?.path ?? "", bundleID: me.bundleIdentifier ?? "")]
+        if me.bundleURL != nil { ok(Snapper.skips(me.processIdentifier), "an app on the list is left alone") }
+        ok((try? JSONEncoder().encode(Store.shared.p)).flatMap { Store.read($0) }?.snapSkips.count == 1, "the list is saved"); Store.shared.p = was
+        // Colors
+        for h in Accent.choices.map(\.hex) + ["#FFFFFF", "#000000", "#FFE600", "#00FF66", "#FF0000", "#808080", "#FFC0CB", "#0000FF"] {
+            let a = Accent(h); ok(a.fill.contrast(.white) >= 4.5 && a.fillDark.contrast(.white) >= 4.5 && a.dark.contrast(Accent.darkCard) >= 5.9 && a.fillDark.contrast(Accent.darkPage) >= 1.5, "\(h) stays readable: \(a.fill.text) \(a.fillDark.text) \(a.dark.text)")
+        }
+        ok(Accent(Accent.first).fill.text == "#0B5CFF" && Prefs().accent == "#0B5CFF", "Electric is used exactly as picked"); ok(RGB("0b5cff")?.text == "#0B5CFF" && RGB("#12") == nil && RGB("zzzzzz") == nil, "reading a color"); ok(Accent("nonsense") == Accent(Accent.first), "a broken color falls back")
 
         // Mouse
         ok(Pointer.steps(400, speed: 2) == 200 && Pointer.steps(400, speed: 0.25) == 1600 && Pointer.steps(400, speed: 1000) == 10 && Pointer.steps(1000, speed: 0.25) == 1995, "pointer steps")

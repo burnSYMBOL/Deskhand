@@ -35,6 +35,7 @@ enum LiveChecks {
         NSApp.setActivationPolicy(.accessory); NSApp.finishLaunching()
         let a = CommandLine.arguments
         if what == "links" { linksCheck(); exit(bad == 0 ? 0 : 1) }
+        if what == "keys" { keysCheck(); exit(bad == 0 ? 0 : 1) }
         if what == "own" { ownCheck(); exit(bad == 0 ? 0 : 1) }
         guard AX.trusted, a.count >= 5 else { print("needs Accessibility and a test app"); exit(2) }
         log = a[4]
@@ -118,6 +119,23 @@ enum LiveChecks {
 
     /// The list of connections against what `lsof` says. Touches nothing, so it may run at any time.
     /// Deskhand's own window has to snap like any other. Stays behind everything and leaves the cursor alone.
+    /// Presses F19 with every modifier, which nothing uses, and only listens. No window moves and the cursor stays free.
+    static func keysCheck() {
+        guard AX.trusted else { print("needs Accessibility"); exit(2) }
+        _ = NSApplication.shared; let k = HotKeys.shared, all = 0x1B00, c = Combo(code: 0x50, mods: all); var got: [Spot] = []; k.heard = { got.append($0) }
+        // Shortcuts arrive as events, so the app's event loop has to run, not just the clock.
+        NSApp.finishLaunching()
+        func wait(_ t: Double) { let end = Date(timeIntervalSinceNow: t); while Date() < end { if let e = NSApp.nextEvent(matching: .any, until: min(end, Date(timeIntervalSinceNow: 0.05)), inMode: .default, dequeue: true) { NSApp.sendEvent(e) } } }
+        func press() { got = []; for down in [true, false] { let e = CGEvent(keyboardEventSource: CGEventSource(stateID: .privateState), virtualKey: 0x50, keyDown: down); e?.flags = [.maskControl, .maskAlternate, .maskShift, .maskCommand, .maskSecondaryFn]; e?.post(tap: .cghidEventTap); wait(0.05) }; wait(0.4) }
+        var p = Prefs(); p.hotkeysOn = true; p.keys = Dictionary(uniqueKeysWithValues: Spot.allCases.map { ($0.rawValue, Combo.cleared) }); p.keys["left"] = c
+        Store.shared.p = p; k.update(); wait(0.3); press(); ok(got == [.left], "the new keys do their action: \(got)")
+        p.keys["left"] = .cleared; p.keys["center"] = c; Store.shared.p = p; k.update(); press(); ok(got == [.center], "moving the keys to another action works at once: \(got)")
+        k.paused = true; press(); ok(got.isEmpty, "quiet while new keys are being chosen"); k.paused = false; press(); ok(got == [.center], "and back afterwards")
+        guard let f = NSWorkspace.shared.frontmostApplication, let u = f.bundleURL else { ok(false, "an app is in front"); return }
+        p.snapSkips = [AppRef(name: "front", path: u.path, bundleID: f.bundleIdentifier ?? "")]; Store.shared.p = p; k.update(); press(); ok(got.isEmpty && k.away, "an app on the list keeps its keys")
+        p.snapSkips = []; Store.shared.p = p; k.update(); press(); ok(got == [.center], "taking it off the list brings them back")
+        p.keys["center"] = .cleared; Store.shared.p = p; k.update(); press(); ok(got.isEmpty, "cleared keys do nothing")
+    }
     static func ownCheck() {
         guard AX.trusted else { print("needs Accessibility"); exit(2) }
         let w = AppDelegate.shared.makeWindow(), was = w.frame; w.orderBack(nil); wait(1.2)

@@ -27,6 +27,9 @@ static unsafe class Win
 
     [DllImport("user32", CharSet = CharSet.Unicode, SetLastError = true)] public static extern ushort RegisterClassExW(ref WndClass c);
     [DllImport("user32", CharSet = CharSet.Unicode, SetLastError = true)] public static extern nint CreateWindowExW(uint ex, string cls, string name, uint style, int x, int y, int w, int h, nint parent, nint menu, nint inst, nint p);
+    public delegate void EventProc(nint hook, uint ev, nint h, int obj, int child, uint thread, uint time);
+    [DllImport("user32")] public static extern nint SetWinEventHook(uint from, uint to, nint module, EventProc p, uint process, uint thread, uint flags);
+    [DllImport("user32")] public static extern uint MapVirtualKeyW(uint code, uint type);
     [DllImport("user32")] public static extern nint DefWindowProcW(nint h, uint m, nint w, nint l);
     [DllImport("user32")] public static extern int GetMessageW(out Msg m, nint h, uint a, uint b);
     [DllImport("user32")] public static extern nint DispatchMessageW(ref Msg m);

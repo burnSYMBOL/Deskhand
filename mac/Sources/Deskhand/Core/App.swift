@@ -51,7 +51,7 @@ enum Engine {
         HotKeys.shared.update(); TextBar.shared.update(); MissionControl.shared.update(); QuitOnClose.shared.update(); Firewall.shared.update(); Pointer.shared.update()
     }
     static func apply(_ old: Prefs, _ new: Prefs) {
-        if old.snapOn != new.snapOn || old.hotkeysOn != new.hotkeysOn { HotKeys.shared.update() }
+        if old.snapOn != new.snapOn || old.hotkeysOn != new.hotkeysOn || old.keys != new.keys || old.lead != new.lead || old.snapSkips != new.snapSkips { HotKeys.shared.update() }
         if old.pointerSpeed != new.pointerSpeed || old.mouseOn != new.mouseOn { Pointer.shared.update() }
         if !new.mouseOn || !new.smoothOn { Smooth.shared.stop() }
         if !new.snapOn || !new.seamOn { SeamDrag.shared.stop() }

@@ -6,21 +6,16 @@ namespace Deskhand;
 static unsafe class Input
 {
     static nint _hwnd, _hook; static Thread? _thread;
-    static readonly Win.Proc Proc = WndProc; static readonly Win.HookProc Hook = Mouse; // kept here so they are never collected
+    static readonly Win.Proc Proc = WndProc; static readonly Win.HookProc Hook = Mouse; static readonly Win.EventProc Front = (_, _, _, _, _, _, _) => { try { SetKeys(); } catch (Exception e) { Program.Log("Shortcuts: " + e.Message); } }; // kept here so they are never collected
     static readonly Dictionary<nint, Pad?> Pads = [];
     static SwipeTracker? _swipe; static nint _target; static long _quietUntil, _lastFrame;
     public static bool HasTouchpad { get; private set; }
-    public static HashSet<Spot> Taken { get; } = [];
-
-    public record Shortcut(Spot Spot, uint Key, string Label, bool Shift = false);
-    public static readonly Shortcut[] Shortcuts =
-    [
-        new(Spot.Full, 0x0D, "Enter"), new(Spot.Almost, 'A', "A"), new(Spot.Left, 0x25, "←"), new(Spot.Right, 0x27, "→"), new(Spot.Top, 0x26, "↑"), new(Spot.Bottom, 0x28, "↓"),
-        new(Spot.TopLeft, 'U', "U"), new(Spot.TopRight, 'I', "I"), new(Spot.BottomLeft, 'J', "J"), new(Spot.BottomRight, 'K', "K"),
-        new(Spot.LeftThird, 'D', "D"), new(Spot.MiddleThird, 'F', "F"), new(Spot.RightThird, 'G', "G"), new(Spot.LeftTwoThirds, 'E', "E"), new(Spot.RightTwoThirds, 'T', "T"),
-        new(Spot.Center, 'C', "C"), new(Spot.Restore, 0x08, "Backspace"), new(Spot.Pair, 'S', "S"), new(Spot.NextScreen, 0x27, "→", true),
-    ];
-    public static string Keys(Spot s) => Shortcuts.FirstOrDefault(k => k.Spot == s) is { } k ? "Ctrl Alt " + (k.Shift ? "Shift " : "") + k.Label : "";
+    /// <summary>Shortcuts Windows would not hand over, because something else has them.</summary>
+    public static HashSet<Spot> Taken { get; private set; } = [];
+    public static event Action? TakenChanged;
+    static volatile bool _paused;
+    /// <summary>On while new keys are being chosen, so pressing them doesn't move a window.</summary>
+    public static bool Paused { get => _paused; set { if (_paused == value) return; _paused = value; if (_thread != null) Win.PostMessageW(_hwnd, Win.WM_APP, 0, 0); } }
 
     public static void Start()
     {
@@ -44,6 +39,7 @@ static unsafe class Input
             _hook = Win.SetWindowsHookExW(14, Hook, inst, 0);
             if (_hook == 0) Program.Log("Mouse input is not available: " + Marshal.GetLastWin32Error());
             SetKeys();
+            if (Win.SetWinEventHook(3, 3, 0, Front, 0, 0, 0) == 0) Program.Log("Can't tell which app is in front."); // another window came to the front
             while (Win.GetMessageW(out var m, 0, 0, 0) > 0) Win.DispatchMessageW(ref m);
         }
         catch (Exception e) { Program.Log("Input stopped: " + e); }
@@ -54,27 +50,28 @@ static unsafe class Input
         try
         {
             if (m == Win.WM_INPUT) Raw(l);
-            else if (m == Win.WM_HOTKEY && w >= 0 && w < Shortcuts.Length) Mover.Do(Shortcuts[w].Spot);
+            else if (m == Win.WM_HOTKEY && w >= 0 && w < Shortcuts.All.Length) Mover.Do(Shortcuts.All[w].Spot);
             else if (m == Win.WM_APP) SetKeys();
         }
         catch (Exception e) { Program.Log("Input: " + e.Message); }
         return Win.DefWindowProcW(h, m, w, l);
     }
 
-    static bool _keysOn;
+    static Combo?[] _keys = new Combo?[Shortcuts.All.Length];
     static void SetKeys()
     {
-        bool want = Prefs.Now.SnapOn && Prefs.Now.HotkeysOn;
-        if (want == _keysOn) return;
-        _keysOn = want; Taken.Clear();
-        // On many keyboards Ctrl+Alt with a letter types a symbol (€, @), so letters are only used on English ones.
-        bool letters = ((int)Win.GetKeyboardLayout(0) & 0x3FF) == 9;
-        for (int i = 0; i < Shortcuts.Length; i++)
-        {
-            var k = Shortcuts[i];
-            if (!want) { Win.UnregisterHotKey(_hwnd, i); continue; }
-            if (k.Key is >= 'A' and <= 'Z' && !letters || !Win.RegisterHotKey(_hwnd, i, 0x4003u | (k.Shift ? 4u : 0), k.Key)) Taken.Add(k.Spot);
-        }
+        var p = Prefs.Now;
+        // An app that is left alone gets its keys back while it is in front.
+        bool want = p.SnapOn && p.HotkeysOn && !_paused && !Mover.Skips(Win.GetForegroundWindow());
+        var next = Shortcuts.All.Select(k => want ? Shortcuts.For(k.Spot, p) : null).ToArray();
+        if (next.SequenceEqual(_keys)) return;
+        for (int i = 0; i < _keys.Length; i++) if (_keys[i] != null) Win.UnregisterHotKey(_hwnd, i);
+        // On many keyboards Ctrl+Alt with a letter types a symbol (€, @), so there the letters Deskhand comes with are left out. The user's own choice counts.
+        bool letters = ((int)Win.GetKeyboardLayout(0) & 0x3FF) == 9; var taken = new HashSet<Spot>();
+        for (int i = 0; i < next.Length; i++)
+            if (next[i] is { } c && (c.Key is >= 'A' and <= 'Z' && (c.Mods & 3) == 3 && !letters && !p.Keys.ContainsKey(Shortcuts.All[i].Spot) || !Win.RegisterHotKey(_hwnd, i, 0x4000u | c.Mods, c.Key))) taken.Add(Shortcuts.All[i].Spot);
+        _keys = next;
+        if (want && !taken.SetEquals(Taken)) { Taken = taken; TakenChanged?.Invoke(); }
     }
 
     static bool StartSwipe()

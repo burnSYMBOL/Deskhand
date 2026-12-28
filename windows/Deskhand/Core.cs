@@ -134,6 +134,12 @@ public sealed class Prefs
     public bool SwipeOn { get; set; } = true;
     public bool WheelOnBar { get; set; }
     public bool HotkeysOn { get; set; } = true;
+    /// <summary>The keys that start every shortcut, and the shortcuts the user changed. These lists are replaced, never changed in place: the input thread reads them too.</summary>
+    public uint Lead { get; set; } = Shortcuts.FirstLead;
+    public Dictionary<Spot, Combo> Keys { get; set; } = [];
+    public HeldKey SeamKey { get; set; } = HeldKey.Alt;
+    /// <summary>Apps whose windows are left alone.</summary>
+    public List<AppRef> SnapSkips { get; set; } = [];
     public bool PickerOn { get; set; } = true;
     public bool SeamOn { get; set; } = true;
     public double Gap { get; set; } = 6;
@@ -148,6 +154,7 @@ public sealed class Prefs
     public bool NetList { get; set; }
     public bool NetWaiting { get; set; }
     public List<AppRef> Blocked { get; set; } = [];
+    public string Accent { get; set; } = Deskhand.Accent.First;
     public bool Tray { get; set; } = true;
     public bool Welcomed { get; set; }
 
@@ -156,6 +163,9 @@ public sealed class Prefs
     /// <summary>Where settings are kept. Null keeps them in memory only, for checks.</summary>
     public static string? File { get; set; } = System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Deskhand", "settings.json");
     static readonly JsonSerializerOptions Json = new() { WriteIndented = true, Converters = { new JsonStringEnumConverter() } };
+
+    public void Own(Spot s, Combo? c) { var k = new Dictionary<Spot, Combo>(Keys); if (c is { } v) k[s] = v; else k.Remove(s); Keys = k; }
+    public static bool Lists(List<AppRef> list, string? exe) => exe != null && list.Count > 0 && list.Any(a => a.Id == exe.ToLowerInvariant());
 
     public static Prefs Parse(string s)
     {

@@ -6,17 +6,13 @@ extension Color {
     init(light: UInt32, dark: UInt32) {
         self.init(nsColor: NSColor(name: nil) { NSColor(Color(hex: $0.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? dark : light)) })
     }
-    /// On, allowed, moving.
-    static let brand = Color(light: 0x0B8F7A, dark: 0x2FC7AC)
-    static let brandDeep = Color(hex: 0x0A6B5C)
     /// Blocked, closed, quit.
     static let stop = Color(light: 0xD9432F, dark: 0xFF6B57)
     static let warn = Color(light: 0xA86400, dark: 0xF2B14A)
-    static let ink = Color(hex: 0x16211F)
-    static let page = Color(light: 0xF3F5F4, dark: 0x141A19)
-    static let card = Color(light: 0xFFFFFF, dark: 0x1D2524)
-    static let line = Color(light: 0xDDE3E1, dark: 0x2D3836)
-    static let scene = Color(light: 0xDCEBE7, dark: 0x0F1514)
+    static let ink = Color(hex: 0x171A21)
+    static let page = Color(light: 0xF4F5F7, dark: 0x15171C)
+    static let card = Color(light: 0xFFFFFF, dark: 0x1E2128)
+    static let line = Color(light: 0xDEE1E6, dark: 0x2E323B)
 }
 
 enum Page: String, CaseIterable, Identifiable {
@@ -86,6 +82,7 @@ struct Row<R: View>: View {
 }
 
 struct Switch: View {
+    @ObservedObject var paint = Store.shared // redraws when the accent color changes
     let title: String
     var note: String?
     @Binding var on: Bool

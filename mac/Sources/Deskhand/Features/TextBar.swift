@@ -120,7 +120,7 @@ final class TextBar {
         ticket += 1
         let mine = ticket
         guard let app = NSWorkspace.shared.frontmostApplication, app.processIdentifier != ProcessInfo.processInfo.processIdentifier,
-              !Store.shared.now.barSkips.contains(where: { $0.id == app.bundleIdentifier || $0.path == app.bundleURL?.path }) else { return }
+              !Store.shared.now.barSkips.contains(where: { $0.matches(id: app.bundleIdentifier, path: app.bundleURL?.path) }) else { return }
         let pid = app.processIdentifier, point = p ?? NSScreen.flip(NSEvent.mouseLocation), beam = Self.onText
         queue.asyncAfter(deadline: .now() + after) {
             var s = Selection.read(near: point, pid: pid)
@@ -278,6 +278,7 @@ final class FirstClickView<V: View>: NSHostingView<V> { override func acceptsFir
 final class BarState: ObservableObject { @Published var nudge: CGFloat = 0 }
 
 struct BarView: View {
+    @ObservedObject var paint = Store.shared // redraws when the accent color changes
     let buttons: [BarButton]
     var above = true
     @ObservedObject var state: BarState
@@ -290,7 +291,7 @@ struct BarView: View {
             if !above { tip(up: true) }
             HStack(spacing: 0) {
                 ForEach(Array(buttons.enumerated()), id: \.element.id) { i, b in
-                    if i > 0 { Rectangle().fill(.white.opacity(0.13)).frame(width: 1, height: 18) }
+                    if i > 0 { Rectangle().fill(.white.opacity(0.28)).frame(width: 1, height: 18) }
                     Button { run(b) } label: {
                         Group {
                             if [.cut, .copy, .paste].contains(b.kind) { Text(b.name).font(.system(size: 13, weight: .medium)) }
@@ -298,16 +299,16 @@ struct BarView: View {
                         }
                         .foregroundStyle(.white)
                         .padding(.horizontal, 12).frame(height: 34)
-                        .background(over == b.id ? Color.brand : .clear)
+                        .background(over == b.id ? Color.black.opacity(0.24) : .clear)
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain).help(b.name).accessibilityLabel(b.name)
                     .onHover { over = $0 ? b.id : (over == b.id ? nil : over) }
                 }
             }
-            .background(Color.ink)
+            .background(Color.brandDeep)
             .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(.white.opacity(0.16), lineWidth: 1))
+            .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(.white.opacity(0.22), lineWidth: 1))
             if above { tip(up: false) }
         }
         .fixedSize().focusEffectDisabled()
@@ -320,6 +321,6 @@ struct BarView: View {
         Path { p in
             p.move(to: CGPoint(x: 0, y: up ? 6 : 0)); p.addLine(to: CGPoint(x: 14, y: up ? 6 : 0)); p.addLine(to: CGPoint(x: 7, y: up ? 0 : 6)); p.closeSubpath()
         }
-        .fill(Color.ink).frame(width: 14, height: 6).offset(x: state.nudge)
+        .fill(Color.brandDeep).frame(width: 14, height: 6).offset(x: state.nudge)
     }
 }

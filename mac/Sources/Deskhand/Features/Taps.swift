@@ -39,9 +39,9 @@ final class Taps {
         case .mouseMoved:
             MissionControl.shared.moved(e.location); SeamDrag.shared.moved(e.location)
         case .leftMouseDown:
-            if MissionControl.shared.down(e.location, alt: e.flags.contains(.maskAlternate)) { return nil }
+            if MissionControl.shared.down(e.location, alt: Store.shared.now.mcKey.held(e.flags)) { return nil }
             Smooth.shared.stop()
-            if SeamDrag.shared.down(e.location, alone: e.flags.contains(.maskAlternate)) { return nil }
+            if SeamDrag.shared.down(e.location, alone: Store.shared.now.seamKey.held(e.flags)) { return nil }
             EdgeDrag.shared.down(e.location)
         case .leftMouseDragged:
             if SeamDrag.shared.dragged(e.location) { return nil }
@@ -160,7 +160,7 @@ final class Swipes {
 
     /// The window whose title bar is under the point.
     static func titleBar(at p: CGPoint) -> AX? {
-        guard let w = ScreenWindow.at(p), p.y - w.frame.minY < 60, let ax = w.ax, !ax.isFullScreen else { return nil }
+        guard let w = ScreenWindow.at(p), p.y - w.frame.minY < 60, !Snapper.skips(w.pid), let ax = w.ax, !ax.isFullScreen else { return nil }
         var bar: CGFloat = 28
         // The close button sits in the middle of the bar, so twice its distance from the top is the bar's height.
         if let c = ax.closeButton?.frame { bar = min(58, max(28, (c.midY - w.frame.minY) * 2)) }
@@ -182,7 +182,7 @@ final class EdgeDrag {
         let t = ProcessInfo.processInfo.systemUptime
         if t - appleChecked > 5 { appleChecked = t; appleOn = AppleTiling.on }
         guard !appleOn else { return }
-        grabbed = ScreenWindow.at(p)
+        grabbed = ScreenWindow.at(p).flatMap { Snapper.skips($0.pid) ? nil : $0 }
     }
     func recheck() { appleChecked = -100 }
 

@@ -55,7 +55,8 @@ static class SeamDrag
 
     static List<Seam.Win> Windows()
     {
-        var l = new List<Seam.Win>();
+        var l = new List<Seam.Win>(); var left = new Dictionary<uint, bool>(); // asked once for each app
+        bool Skips(nint h) { if (Prefs.Now.SnapSkips.Count == 0) return false; var pid = Win.Pid(h); return left.TryGetValue(pid, out var s) ? s : left[pid] = Mover.Skips(h); }
         Win.EnumWindows((h, _) =>
         {
             if (!Win.IsWindowVisible(h) || Win.IsIconic(h) || Win.DwmGetWindowAttribute(h, 14, out int hidden, 4) == 0 && hidden != 0) return true;
@@ -63,7 +64,7 @@ static class SeamDrag
             if ((ex & 0x20) != 0) return true; // clicks fall through it
             var f = Win.Frame(h);
             if (f.Width < 2 || f.Height < 2) return true;
-            bool sizes = Mover.Movable(h) && (style & 0x00040000) != 0 && !Win.IsZoomed(h);
+            bool sizes = Mover.Movable(h) && (style & 0x00040000) != 0 && !Win.IsZoomed(h) && !Skips(h);
             // Some programs keep an invisible window as big as the screen above everything: look through those.
             if (!sizes && !Mover.Movable(h)) { var m = Win.Monitor(Win.MonitorFromWindow(h, 2)).Monitor; if (f.Width >= m.Width * .95 && f.Height >= m.Height * .9) return true; }
             l.Add(new(h, f, !sizes));
@@ -78,10 +79,10 @@ static class SeamDrag
     }
     static bool On => Prefs.Now is { SnapOn: true, SeamOn: true };
 
-    /// <summary>True keeps the click from the app. Hold Alt to size just the one window.</summary>
+    /// <summary>True keeps the click from the app. Hold a key (Alt, unless changed) to size just the one window.</summary>
     public static bool Down(Win.Point p)
     {
-        if (!On || Win.GetAsyncKeyState(0x12) < 0) return false;
+        if (!On || Win.GetAsyncKeyState(Prefs.Now.SeamKey switch { HeldKey.Ctrl => 0x11, HeldKey.Shift => 0x10, _ => 0x12 }) < 0) return false;
         if (At(p) is not { } s) return false;
         lock (Gate)
         {

@@ -93,6 +93,13 @@ final class Snapper {
     /// The last move, for the live checks.
     private(set) var last: (spot: Spot, frame: CGRect)?
 
+    /// Apps the user wants left alone: no swipes, edges, shortcuts or shared lines.
+    static func skips(_ pid: pid_t) -> Bool {
+        let list = Store.shared.now.snapSkips
+        guard !list.isEmpty, let a = NSRunningApplication(processIdentifier: pid) else { return false }
+        return list.contains { $0.matches(id: a.bundleIdentifier, path: a.bundleURL?.path) }
+    }
+
     static func focused() -> AX? {
         guard let app = NSWorkspace.shared.frontmostApplication else { return nil }
         let a = AX(pid: app.processIdentifier)
@@ -178,7 +185,7 @@ final class Snapper {
         let id = first.windowID
         let next = ScreenWindow.list().first {
             $0.layer == 0 && $0.id != id && $0.alpha > 0.05 && $0.frame.width > 200 && $0.frame.height > 150
-                && NSScreen.holding($0.frame) == s && $0.ax?.closeButton != nil
+                && NSScreen.holding($0.frame) == s && !Self.skips($0.pid) && $0.ax?.closeButton != nil
         }
         place(first, .left)
         if let n = next?.ax { place(n, .right); n.el.raise() }
@@ -241,6 +248,7 @@ extension NSPanel {
 }
 
 struct GhostView: View {
+    @ObservedObject var paint = Store.shared // redraws when the accent color changes
     let spot: Spot
     var body: some View {
         ZStack {
@@ -272,7 +280,7 @@ final class OtherHalf {
         if let top = list.first(where: { NSScreen.holding($0.frame) == screen }), abs(top.frame.minX - slot.minX) < 4, abs(top.frame.width - slot.width) < 4 { return }
         var items: [Item] = []
         for w in list.prefix(24) {
-            guard items.count < 12, let ax = w.ax, ax.subrole == "AXStandardWindow",
+            guard items.count < 12, !Snapper.skips(w.pid), let ax = w.ax, ax.subrole == "AXStandardWindow",
                   let app = NSRunningApplication(processIdentifier: w.pid) else { continue }
             let name = app.localizedName ?? w.owner
             items.append(Item(id: w.id, title: ax.title.isEmpty ? name : ax.title, app: name, icon: app.icon ?? NSImage(), ax: ax))
@@ -307,6 +315,7 @@ final class OtherHalf {
 }
 
 struct OtherHalfView: View {
+    @ObservedObject var paint = Store.shared // redraws when the accent color changes
     let items: [OtherHalf.Item]
     let done: (OtherHalf.Item?) -> Void
     @State private var over: CGWindowID?

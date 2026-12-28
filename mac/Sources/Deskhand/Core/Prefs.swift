@@ -8,6 +8,8 @@ struct AppRef: Codable, Hashable, Identifiable {
     var bundleID: String
     var id: String { bundleID.isEmpty ? path : bundleID }
 
+    /// Whether this is the app with that bundle ID or at that place.
+    func matches(id b: String?, path p: String?) -> Bool { b != nil && id == b || p != nil && path == p }
     init(name: String, path: String, bundleID: String) { self.name = name; self.path = path; self.bundleID = bundleID }
 
     init(url: URL) {
@@ -73,6 +75,10 @@ struct Prefs: Codable, Equatable {
     var swipeOn = true
     var dragOn = true
     var hotkeysOn = true
+    var lead = HotKeys.firstLead // the keys that start every shortcut
+    var keys: [String: Combo] = [:] // the ones the user changed, by action
+    var seamKey = HeldKey.option // held: size just one window
+    var snapSkips: [AppRef] = [] // apps whose windows are left alone
     var pickerOn = true
     var seamOn = true
     var gap = 6.0
@@ -91,6 +97,7 @@ struct Prefs: Codable, Equatable {
     var mcOn = true
     var mcXQuits = false
     var mcShowQuit = true
+    var mcKey = HeldKey.option // held: the x does the other thing
     // Quit on close
     var quitOn = true
     var quitOnlyListed = false
@@ -102,6 +109,7 @@ struct Prefs: Codable, Equatable {
     var netStays = true // keep blocking while Deskhand is closed
     var blocked: [AppRef] = []
     // General
+    var accent = Accent.first
     var menuIcon = true
     var welcomed = false
     var importsOffered = false

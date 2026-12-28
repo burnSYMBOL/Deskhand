@@ -61,6 +61,7 @@ struct TextPage: View {
 }
 
 struct ButtonEditor: View {
+    @ObservedObject var paint = Store.shared // redraws when the accent color changes
     @State var b: BarButton
     @Environment(\.dismiss) private var dismiss
     private let symbols = ["star", "magnifyingglass", "globe", "cart", "play.rectangle", "map", "book", "character.bubble", "envelope", "bubble.left", "music.note", "film", "newspaper", "graduationcap", "hammer", "wand.and.stars", "checklist", "note.text"]

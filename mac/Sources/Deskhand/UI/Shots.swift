@@ -39,6 +39,14 @@ enum Shots {
         shoot(RootView(), "0-welcome", size, dark: false)
         s.p.welcomed = true
         for (i, p) in Page.allCases.enumerated() { Nav.shared.page = p; shoot(RootView(), "\(i + 1)-\(p.rawValue)", size, dark: i % 2 == 1) }
+        func bar(_ n: String, dark: Bool) { shoot(ZStack { Color.page; BarPreview().scaleEffect(1.6) }, n, CGSize(width: 760, height: 220), dark: dark) }
+        bar("bar-light", dark: false); bar("bar-dark", dark: true)
+        shoot(ScrollView { KeysCard(over: .constant(.left)).padding(20) }.background(Color.page), "keys", CGSize(width: 860, height: 640), dark: false)
+        s.p.keys = ["left": Combo(code: 0x31, mods: 0x1A00), "center": .cleared]; KeyRecorder.shared.start(.right); KeyRecorder.shared.press(Combo(code: 8, mods: 0x100))
+        shoot(ScrollView { KeysCard(over: .constant(nil)).padding(20) }.background(Color.page), "keys-changing", CGSize(width: 860, height: 700), dark: true)
+        KeyRecorder.shared.press(Combo(code: 0, mods: 0x1800)); shoot(ScrollView { KeysCard(over: .constant(nil)).padding(20) }.background(Color.page), "keys-swap", CGSize(width: 860, height: 700), dark: false); KeyRecorder.shared.leave(); s.p.keys = [:]
+        for (n, h) in [("orange", "#FF7A00"), ("pink", "#FFC0CB")] { s.p.accent = h; Nav.shared.page = .text; shoot(RootView(), "accent-\(n)", size, dark: false); bar("bar-\(n)", dark: false); Nav.shared.page = .general; shoot(RootView(), "accent-\(n)-dark", size, dark: true) }
+        s.p.accent = Accent.first; s.p.snapSkips = [AppRef(url: URL(fileURLWithPath: "/System/Applications/Calculator.app"))]; shoot(ZStack { Color.page; VStack(alignment: .leading) { SectionTitle("Never use it in"); AppList(apps: .constant(s.p.snapSkips), empty: "") }.padding(24) }, "skips", CGSize(width: 860, height: 220), dark: false); s.p.snapSkips = []
         Nav.shared.page = .internet; shoot(RootView(), "internet-light", size, dark: false)
         Store.defaults.set(true, forKey: "netList"); shoot(RootView(), "connections-light", size, dark: false); shoot(RootView(), "connections-dark", size, dark: true); Store.defaults.set(false, forKey: "netList")
         shoot(ButtonEditor(b: BarButton(kind: .url, name: "YouTube", symbol: "play.rectangle", value: "https://www.youtube.com/results?search_query={text}", custom: true)), "editor", CGSize(width: 460, height: 380), dark: false)

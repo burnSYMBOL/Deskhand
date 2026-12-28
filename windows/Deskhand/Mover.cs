@@ -25,11 +25,14 @@ static class Mover
     static readonly string[] Shell = ["Progman", "WorkerW", "Shell_TrayWnd", "Shell_SecondaryTrayWnd", "Windows.UI.Core.CoreWindow", "XamlExplorerHostIslandWindow"];
     internal static bool Movable(nint h) => h != 0 && Win.IsWindowVisible(h) && !Shell.Contains(Win.Class(h)) && (Win.GetWindowLong(h, -16) & 0x00C40000) != 0; // has a caption or a sizing border
 
+    /// <summary>Whether the user wants this window's app left alone: no swipes, shortcuts or shared lines.</summary>
+    internal static bool Skips(nint h) => Prefs.Now.SnapSkips is { Count: > 0 } l && h != 0 && Prefs.Lists(l, Win.PathOf(Win.Pid(h)));
+
     /// <summary>The window whose title bar is under the point, 0 if none.</summary>
     public static nint TitleBar(Win.Point p)
     {
         var h = Win.GetAncestor(Win.WindowFromPoint(p), 2);
-        if (!Movable(h)) return 0;
+        if (!Movable(h) || Skips(h)) return 0;
         Win.SendMessageTimeoutW(h, Win.WM_NCHITTEST, 0, (nint)(((long)(short)p.Y << 16) | (ushort)p.X), 2, 80, out var hit);
         if (hit is 2 or 3 or 8 or 9 or 20) return h;
         // Browsers and many new apps draw their own title bar and call it content, so go by the top strip.
@@ -121,7 +124,7 @@ static class Mover
     {
         var a = Win.GetForegroundWindow();
         if (!Movable(a)) return;
-        var mon = Win.MonitorFromWindow(a, 2); var b = Open().FirstOrDefault(h => h != a && Win.MonitorFromWindow(h, 2) == mon);
+        var mon = Win.MonitorFromWindow(a, 2); var b = Open().FirstOrDefault(h => h != a && Win.MonitorFromWindow(h, 2) == mon && !Skips(h));
         Place(a, Spot.Left);
         if (b != 0) { Place(b, Spot.Right); Win.SetWindowPos(b, a, 0, 0, 0, 0, 0x13); } // right behind the first, so both show
     }
@@ -132,6 +135,7 @@ static class Mover
         var slot = Slot(first, side, Prefs.Now.Gap);
         var open = Open().Where(h => h != first).ToList();
         if (open.Count == 0 || Win.Frame(open[0]).Near(slot, 6)) return; // the other half is already taken
+        open.RemoveAll(Skips); if (open.Count == 0) return;
         var list = open.Take(12).Select(h => new Choice(h, Win.Title(h), Win.PathOf(Win.Pid(h)))).ToList();
         double scale = Win.GetDpiForWindow(first) / 96.0;
         Dispatcher.UIThread.Post(() => OtherHalf.Show(list, slot, scale, c => Work.Add(() => { Place(c.Window, side); Win.SetForegroundWindow(c.Window); })));

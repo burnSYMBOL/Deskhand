@@ -56,6 +56,7 @@ struct Sidebar: View {
 }
 
 struct Welcome: View {
+    @ObservedObject var paint = Store.shared // redraws when the accent color changes
     @ObservedObject var live = Live.shared
     @State private var login = true
     @State private var bring = true
@@ -160,6 +161,7 @@ struct OverviewPage: View {
 }
 
 struct IconRow: View {
+    @ObservedObject var paint = Store.shared // redraws when the accent color changes
     let apps: [AppRef], badge: String, tint: Color, empty: String
     var body: some View {
         if apps.isEmpty { Image(systemName: empty).font(.system(size: 44, weight: .light)).foregroundStyle(Color.brand) } else {
@@ -176,6 +178,7 @@ struct IconRow: View {
 
 /// A small screen that shows where windows go.
 struct DeskScene: View {
+    @ObservedObject var paint = Store.shared // redraws when the accent color changes
     var spot: Spot?
     var cycle: Bool
     @State private var i = 0
@@ -190,10 +193,10 @@ struct DeskScene: View {
             let r = now.frame(in: area, gap: max(3, w * 0.014)) ?? area.insetBy(dx: w * 0.22, dy: h * 0.16)
             let mate: Spot? = now == .left ? .right : now == .right ? .left : now == .rightTwoThirds ? .leftThird : now == .leftTwoThirds ? .rightThird : nil
             ZStack(alignment: .topLeading) {
-                RoundedRectangle(cornerRadius: w * 0.025).fill(LinearGradient(colors: [Color(hex: 0x1D5B52), Color(hex: 0x0E302C)], startPoint: .topLeading, endPoint: .bottomTrailing))
+                RoundedRectangle(cornerRadius: w * 0.025).fill(LinearGradient(colors: [Accent.now.deskTop.color, Accent.now.deskBottom.color], startPoint: .topLeading, endPoint: .bottomTrailing))
                 Color.black.opacity(0.35).frame(height: h * 0.045)
                 if let mate, let m = mate.frame(in: area, gap: max(3, w * 0.014)) { MiniWindow(tint: Color(hex: 0xF4C27A)).frame(width: m.width, height: m.height).offset(x: m.minX, y: m.minY).transition(.opacity) }
-                MiniWindow(tint: Color(hex: 0x54D9C0)).frame(width: r.width, height: r.height).offset(x: r.minX, y: r.minY)
+                MiniWindow(tint: Accent.now.window.color).frame(width: r.width, height: r.height).offset(x: r.minX, y: r.minY)
                 HStack(spacing: w * 0.012) { ForEach(0..<7, id: \.self) { n in RoundedRectangle(cornerRadius: w * 0.007).fill(.white.opacity(0.35 + 0.07 * Double(n % 4))).frame(width: w * 0.034, height: w * 0.034) } }
                     .padding(w * 0.01).background(.white.opacity(0.2), in: RoundedRectangle(cornerRadius: w * 0.015))
                     .frame(width: w, height: h, alignment: .bottom).offset(y: -h * 0.012)
@@ -230,7 +233,6 @@ struct WindowsPage: View {
     @ObservedObject var store = Store.shared
     @ObservedObject var live = Live.shared
     @State private var over: Spot?
-    private let spots: [Spot] = [.full, .almost, .left, .right, .top, .bottom, .topLeft, .topRight, .bottomLeft, .bottomRight, .leftThird, .middleThird, .rightThird, .leftTwoThirds, .rightTwoThirds, .center, .pair, .restore, .nextScreen]
     var body: some View {
         FeaturePage(page: .windows) {
             HStack(alignment: .top, spacing: 16) {
@@ -260,7 +262,9 @@ struct WindowsPage: View {
                     }.padding(.horizontal, 12).padding(.bottom, 12)
                 }
                 Rule()
-                Switch("Resize neighbors together", "Drag the line between two windows. Hold ⌥ Option to size just one", $store.p.seamOn)
+                Switch("Resize neighbors together", "Drag the line between two windows", $store.p.seamOn)
+                Rule()
+                Row(title: "Hold this to size just one of them") { HeldPicker(name: "Hold this to size just one of them", key: $store.p.seamKey) }
                 Rule()
                 Switch("Offer a window for the other half", "After one window takes a half, pick what goes beside it", $store.p.pickerOn)
                 Rule()
@@ -269,23 +273,9 @@ struct WindowsPage: View {
                     Text("\(Int(store.p.gap)) pt").font(.system(size: 12)).monospacedDigit().foregroundStyle(.secondary).frame(width: 38, alignment: .trailing)
                 }
             }
-            Card {
-                Switch("Keyboard shortcuts", nil, $store.p.hotkeysOn)
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: 210), spacing: 6)], spacing: 4) {
-                    ForEach(spots) { s in
-                        HStack(spacing: 10) {
-                            SpotIcon(spot: s)
-                            Text(s.label).font(.system(size: 12.5))
-                            Spacer()
-                            Text(HotKeys.label(s) ?? "").font(.system(size: 12, weight: .medium)).foregroundStyle(.secondary)
-                        }
-                        .padding(.horizontal, 9).frame(height: 32)
-                        .background(over == s ? Color.brand.opacity(0.14) : .clear, in: RoundedRectangle(cornerRadius: 7))
-                        .contentShape(Rectangle()).onHover { over = $0 ? s : (over == s ? nil : over) }
-                    }
-                }
-                .padding(.horizontal, 8).padding(.bottom, 10)
-            }
+            KeysCard(over: $over)
+            SectionTitle("Never use it in")
+            AppList(apps: $store.p.snapSkips, empty: "It works in every app. Add one to turn off swipes, edges, shared lines and shortcuts there.")
         }
     }
     func swipe(_ s: String, _ t: String) -> some View {
@@ -296,18 +286,26 @@ struct WindowsPage: View {
     }
 }
 
+struct HeldPicker: View {
+    let name: String
+    @Binding var key: HeldKey
+    var body: some View { Picker(name, selection: $key) { ForEach(HeldKey.allCases) { Text($0.label).tag($0) } }.labelsHidden().fixedSize() }
+}
+
 struct SpotIcon: View {
+    @ObservedObject var paint = Store.shared // redraws when the accent color changes
     let spot: Spot
     var body: some View {
         ZStack(alignment: .topLeading) {
             RoundedRectangle(cornerRadius: 3).strokeBorder(Color.secondary.opacity(0.6), lineWidth: 1)
             if let p = spot.part { RoundedRectangle(cornerRadius: 1.5).fill(Color.brand).frame(width: 20 * p.width, height: 13 * p.height).offset(x: 2 + 20 * p.minX, y: 2 + 13 * p.minY) }
-            else { Image(systemName: spot == .restore ? "arrow.uturn.backward" : spot == .nextScreen ? "arrow.right" : spot == .pair ? "rectangle.split.2x1" : "plus").font(.system(size: 8, weight: .bold)).foregroundStyle(Color.brand).frame(width: 24, height: 17) }
+            else { Image(systemName: spot == .restore ? "arrow.uturn.backward" : spot == .nextScreen ? "arrow.right" : spot == .pair ? "rectangle.split.2x1" : spot == .minimize ? "minus" : "plus").font(.system(size: 8, weight: .bold)).foregroundStyle(Color.brand).frame(width: 24, height: 17) }
         }.frame(width: 24, height: 17)
     }
 }
 
 struct WheelScene: View {
+    @ObservedObject var paint = Store.shared // redraws when the accent color changes
     var body: some View {
         HStack(spacing: 34) { side("computermouse", "arrow.down", "Wheel down, page down"); side("rectangle.and.hand.point.up.left", "arrow.up", "Fingers up, page down") }
     }
@@ -341,10 +339,11 @@ struct MousePage: View {
 }
 
 struct MissionScene: View {
+    @ObservedObject var paint = Store.shared // redraws when the accent color changes
     var body: some View {
         HStack(alignment: .top, spacing: 26) {
             ForEach(0..<3) { i in
-                MiniWindow(tint: [Color(hex: 0x54D9C0), Color(hex: 0xF4C27A), Color(hex: 0xF08A7A)][i]).aspectRatio(1.4, contentMode: .fit)
+                MiniWindow(tint: [Accent.now.window.color, Color(hex: 0xF4C27A), Color(hex: 0xF08A7A)][i]).aspectRatio(1.4, contentMode: .fit)
                     .overlay(alignment: .topLeading) {
                         HStack(spacing: 4) { dot("xmark", i == 1 ? .stop : .ink); if i == 1 { dot("power", .ink) } }.offset(x: -8, y: -8)
                     }
@@ -362,9 +361,11 @@ struct MissionPage: View {
         FeaturePage(page: .mission) {
             ZStack { Color.scene; MissionScene().scaleEffect(1.2) }.frame(height: 190).clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
             Card {
-                Row(title: "The x button", note: "Hold ⌥ Option while clicking to do the other one") {
+                Row(title: "The x button") {
                     Picker("The x button", selection: $store.p.mcXQuits) { Text("Closes the window").tag(false); Text("Quits the app").tag(true) }.labelsHidden().fixedSize()
                 }
+                Rule()
+                Row(title: "Hold this while clicking the x to do the other one") { HeldPicker(name: "Hold this while clicking the x", key: $store.p.mcKey) }
                 Rule()
                 Switch("Also show a quit button when I point at a window", nil, $store.p.mcShowQuit)
             }
@@ -409,6 +410,7 @@ struct GeneralPage: View {
                 Rule()
                 Switch("Show in the menu bar", store.p.menuIcon ? nil : "Open Deskhand again from Applications to see this window", $store.p.menuIcon)
             }
+            Card { Row(title: "Accent color", note: "Also colors the bar next to selected text") { AccentPicker() } }
             Card {
                 Switch("Keep blocking apps when Deskhand is closed", Guard.settled ? "Also after a restart. macOS lists it under Login Items as Deskhand" : "Move Deskhand to your Applications folder first", $store.p.netStays)
             }

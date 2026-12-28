@@ -87,6 +87,7 @@ struct InternetPage: View {
 
 /// The internet in the middle, apps around it. Dots move along a line while data does; a blocked app's line is cut.
 struct NetMap: View {
+    @ObservedObject var paint = Store.shared // redraws when the accent color changes
     let apps: [AppRef]
     let traffic: [String: Traffic.App]
     let blocked: Set<String>
@@ -189,6 +190,7 @@ struct NetMap: View {
 }
 
 struct Hub: View {
+    @ObservedObject var paint = Store.shared // redraws when the accent color changes
     let down: Double, up: Double
     var body: some View {
         ZStack {
@@ -202,6 +204,7 @@ struct Hub: View {
 
 /// The last minute of everything coming in and going out.
 struct Speed: View {
+    @ObservedObject var paint = Store.shared // redraws when the accent color changes
     let history: [(down: Double, up: Double)]
     var body: some View {
         ZStack(alignment: .topLeading) {

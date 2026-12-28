@@ -18,18 +18,18 @@ static class Ui
 {
     public static bool Dark;
     static Color C(uint light, uint dark) => Color.FromUInt32(0xFF000000 | (Dark ? dark : light));
-    public static Color Brand => C(0x0B8F7A, 0x2FC7AC);
-    public static Color Deep => Color.FromUInt32(0xFF0A6B5C);
+    public static Color Brand => Dark ? Accent.Now.Dark : Accent.Now.Light;
+    public static Color Deep => Dark ? Accent.Now.FillDark : Accent.Now.Fill;
     public static Color Stop => C(0xC93B28, 0xFF6B57);
     public static Color Warn => C(0x935800, 0xF2B14A);
-    public static Color Ink => Color.FromUInt32(0xFF16211F);
-    public static Color Page => C(0xF3F5F4, 0x141A19);
-    public static Color Side => C(0xE9EDEB, 0x1A2120);
-    public static Color Card => C(0xFFFFFF, 0x1D2524);
-    public static Color Line => C(0xDDE3E1, 0x2D3836);
-    public static Color Scene => C(0xDCEBE7, 0x0F1514);
-    public static Color Text => C(0x18211F, 0xEAF0EE);
-    public static Color Soft => C(0x586663, 0x9CABA7);
+    public static Color Ink => Color.FromUInt32(0xFF171A21);
+    public static Color Page => C(0xF4F5F7, 0x15171C);
+    public static Color Side => C(0xEAECEF, 0x1A1D23);
+    public static Color Card => C(0xFFFFFF, 0x1E2128);
+    public static Color Line => C(0xDEE1E6, 0x2E323B);
+    public static Color Scene => Dark ? Accent.Now.SceneDark : Accent.Now.SceneLight;
+    public static Color Text => C(0x171A21, 0xECEEF2);
+    public static Color Soft => C(0x565C69, 0x9CA3B0);
 
     public static IBrush B(Color c, double a = 1) => new SolidColorBrush(c, a).ToImmutable();
 
@@ -73,7 +73,7 @@ static class Ui
         ["mouse"] = "M12,2 A7,7 0 0 1 19,9 V15 A7,7 0 0 1 5,15 V9 A7,7 0 0 1 12,2 M12,6 V10",
         ["cursor"] = "M16,3 C13.5,3 12,4 12,6 V18 C12,20 13.5,21 16,21 M8,3 C10.5,3 12,4 12,6 M8,21 C10.5,21 12,20 12,18 M10,12 H14",
         ["gear"] = "M12,9 A3,3 0 1 0 12,15 A3,3 0 1 0 12,9 M10.5,2.5 H13.5 L14.2,5.4 L16.6,6.8 L19.5,6 L21,8.6 L18.9,10.7 V13.3 L21,15.4 L19.5,18 L16.6,17.2 L14.2,18.6 L13.5,21.5 H10.5 L9.8,18.6 L7.4,17.2 L4.5,18 L3,15.4 L5.1,13.3 V10.7 L3,8.6 L4.5,6 L7.4,6.8 L9.8,5.4 Z",
-        ["x"] = "M6,6 L18,18 M18,6 L6,18", ["plus"] = "M12,5 V19 M5,12 H19", ["up"] = "M6,15 L12,9 L18,15", ["down"] = "M6,9 L12,15 L18,9",
+        ["x"] = "M6,6 L18,18 M18,6 L6,18", ["check"] = "M5,12.5 L10,17.5 L19,7.5", ["plus"] = "M12,5 V19 M5,12 H19", ["up"] = "M6,15 L12,9 L18,15", ["down"] = "M6,9 L12,15 L18,9",
         ["arrow-up"] = "M12,20 V4 M5,11 L12,4 L19,11", ["arrow-down"] = "M12,4 V20 M5,13 L12,20 L19,13", ["arrow-left"] = "M20,12 H4 M11,5 L4,12 L11,19", ["arrow-right"] = "M4,12 H20 M13,5 L20,12 L13,19", ["arrow-corner"] = "M6,18 L18,6 M8,6 H18 V16",
         ["back"] = "M4,9 H15 A5,5 0 0 1 15,19 H9 M8,5 L4,9 L8,13",
         ["wifi"] = "M2,8.5 A15,15 0 0 1 22,8.5 M5.5,12.5 A10,10 0 0 1 18.5,12.5 M9,16.3 A5,5 0 0 1 15,16.3 M12,20 L12.01,20",
@@ -100,7 +100,7 @@ static class Ui
     {
         var fg = main ? Brushes.White : B(Text); var b = Plain(icon == null ? T(text, 13, FontWeight.Medium, fg) : Row(7, Icon(icon, 13, fg, 2.4), T(text, 13, FontWeight.Medium, fg)), text, click);
         b.Padding = new(14, 0); b.Height = 32; b.CornerRadius = new(6); b.BorderThickness = new(1);
-        void Look(bool over) { b.Background = main ? B(over ? Color.FromUInt32(0xFF0C7D6C) : Deep) : B(over ? Line : Card); b.BorderBrush = main ? B(Deep) : B(Line); }
+        void Look(bool over) { b.Background = main ? B(over ? Accent.Mix(Deep, Colors.Black, .14) : Deep) : B(over ? Line : Card); b.BorderBrush = main ? B(Deep) : B(Line); }
         Look(false); b.PointerEntered += (_, _) => Look(true); b.PointerExited += (_, _) => Look(false);
         return b;
     }

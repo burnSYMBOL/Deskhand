@@ -38,7 +38,7 @@ static class TextBar
             Thread.Sleep(130);
             if (mine != _ticket) return;
             var f = Win.GetForegroundWindow(); var pid = Win.Pid(f);
-            if (pid == Environment.ProcessId || Win.PathOf(pid) is { } exe && Prefs.Now.BarSkips.Any(a => a.Id == exe.ToLowerInvariant())) return;
+            if (pid == Environment.ProcessId || Prefs.Lists(Prefs.Now.BarSkips, Win.PathOf(pid))) return;
             if (Reader.Read(x, y, beam, Win.Class(f)) is not { } s) return;
             bool paste = Clip.HasSomething;
             Dispatcher.UIThread.Post(() => { if (mine == _ticket) Show(s, paste); });
@@ -87,14 +87,14 @@ static class TextBar
         var row = new StackPanel { Orientation = Avalonia.Layout.Orientation.Horizontal };
         foreach (var b in list)
         {
-            if (row.Children.Count > 0) row.Children.Add(new Border { Width = 1, Height = 18, Background = Ui.B(Colors.White, .14) });
+            if (row.Children.Count > 0) row.Children.Add(new Border { Width = 1, Height = 18, Background = Ui.B(Colors.White, .28) });
             var c = Ui.Plain(b.Kind is Act.Cut or Act.Copy or Act.Paste ? Ui.T(b.Name, 13, FontWeight.Medium, Brushes.White) : Ui.Icon(b.Icon, 16, Brushes.White), b.Name, () => run(b));
             c.Height = 34; c.Padding = new(12, 0); c.CornerRadius = new(0); ToolTip.SetTip(c, b.Name); ToolTip.SetShowDelay(c, 500);
-            c.PointerEntered += (_, _) => c.Background = Ui.B(Ui.Deep); c.PointerExited += (_, _) => c.Background = Brushes.Transparent;
+            c.PointerEntered += (_, _) => c.Background = Ui.B(Colors.Black, .24); c.PointerExited += (_, _) => c.Background = Brushes.Transparent;
             row.Children.Add(c);
         }
-        var box = new Border { Background = Ui.B(Ui.Ink), CornerRadius = new(8), BorderThickness = new(1), BorderBrush = Ui.B(Colors.White, .16), ClipToBounds = true, HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Center, Child = row, BoxShadow = BoxShadows.Parse("0 3 10 0 #60000000") };
-        tip = new Avalonia.Controls.Shapes.Path { Data = Geometry.Parse(above ? "M0,0 L14,0 L7,6 Z" : "M0,6 L14,6 L7,0 Z"), Fill = Ui.B(Ui.Ink), HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Center };
+        var box = new Border { Background = Ui.B(Ui.Deep), CornerRadius = new(8), BorderThickness = new(1), BorderBrush = Ui.B(Colors.White, .22), ClipToBounds = true, HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Center, Child = row, BoxShadow = BoxShadows.Parse("0 3 10 0 #60000000") };
+        tip = new Avalonia.Controls.Shapes.Path { Data = Geometry.Parse(above ? "M0,0 L14,0 L7,6 Z" : "M0,6 L14,6 L7,0 Z"), Fill = Ui.B(Ui.Deep), HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Center };
         var all = above ? Ui.Col(0, box, tip) : Ui.Col(0, tip, box);
         all.Margin = new(12);
         return all;
