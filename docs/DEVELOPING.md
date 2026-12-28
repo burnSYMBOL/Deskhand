@@ -1,0 +1,95 @@
+# Developing Deskhand
+
+One small app for windows, scrolling, selected text and internet access. Two native versions: `mac/` (Swift, Apple silicon, macOS 14 or later) and `windows/` (C#, Windows 10 and 11).
+
+| | Mac | Windows |
+|---|---|---|
+| Swipe a title bar with two fingers: up fills the screen, left or right takes half, down puts it back | yes, the Dock stays visible | yes, up maximizes |
+| Keyboard shortcuts for halves, corners, thirds, fill and almost fill | yes (⌃⌥A almost fills) | yes (Ctrl Alt A almost maximizes) |
+| Every shortcut can be changed, cleared or reset, and so can the keys that start them all | yes | yes |
+| Any accent color, Electric blue at first; the bar next to selected text follows it | yes | yes |
+| Lists of apps where the window features or the text bar stay off | yes | yes |
+| Drag the line between neighboring windows to size them together | yes, Option (or another key) sizes just one | yes, Alt (or another key) sizes just one |
+| Mouse wheel turns the usual way while the trackpad keeps its own direction | yes | finds and fixes mice set backward |
+| Pointer speed | only for mice, put back when Deskhand quits | Windows' own setting |
+| Smooth scrolling for wheels that move in steps (off until switched on) | yes | yes |
+| Bar next to selected text, with your own buttons | yes | yes |
+| Close and quit buttons in Mission Control | yes | Task View already has them |
+| Quit apps when their last window closes | yes | Windows apps already do |
+| Block apps from the internet | stays on when Deskhand is closed | Windows Firewall, stays when closed |
+| Let a blocked app online for a while: minutes, opens or connections | yes, time goes on when Deskhand is closed | yes, ends when Deskhand closes |
+| Save every setting in one file, restore it, and undo that | yes | yes |
+| Text bar: black glass, the accent color under the cursor | yes | yes |
+| Keep awake, with or without an end | yes, also a cup in the menu bar | yes, also in the menu by the clock |
+| Startup items, processes and services | yes | yes |
+| Ask before a new app goes online (off at first) | yes | yes |
+| Log of connections, up to 30 days (off at first) | yes | yes |
+| Uninstall an app with its files elsewhere | yes | no, Windows has its own |
+| Black menu bar that hides the notch, menu bar calendar | yes | no |
+| Stop charging at a percentage | yes | no, every maker does it differently |
+| Live list of every connection: app, address, port, type, state | also speed and stopped tries | yes |
+
+## Build
+
+    mac/make.sh            # dist/mac: app and .dmg (no person's name or email in the signature; refuses to build otherwise)
+    mac/sign-setup.sh      # once: makes the "Deskhand" certificate, so macOS keeps the Accessibility permission between versions
+    windows/build.sh       # dist/windows: one .exe each for Intel/AMD and Arm PCs, built on a Mac
+
+## Check
+
+    Deskhand.app/Contents/MacOS/Deskhand --checks          # logic
+    mac/Tests/guard.sh <Deskhand.app> <test app>           # blocking goes on when Deskhand is closed or crashes
+    Deskhand --live own                                    # Deskhand's own window snaps and its page follows
+    Deskhand --live keys                                   # changed shortcuts and apps left alone; moves nothing
+    Deskhand --live <what> <test app> <log>                # real windows; only starts when the Mac has been idle for a minute
+    dotnet windows/tools/Checks/bin/Release/net10.0/Checks.dll <folder>   # logic, clicks and page pictures, off-screen
+
+## What it does while nothing happens
+
+Nothing: there are no routine checks. macOS and Windows say when a program starts, a mouse is plugged in, the permission or a setting changes, or a window may have moved.
+
+- **Blocking on the Mac** sleeps until something connects. The connection watcher reports ordinary sockets, and the kernel's log (`log stream`, `flow_entry_alloc`) names the program behind every connection made with Apple's networking library, about a millisecond after it opens. Deskhand then looks 200 times a second until 0.4 seconds after the last report. If the log can't be read (only administrators may), it keeps looking all the time instead, so blocking never depends on it.
+- **Mouse movement** only reaches Deskhand on the Mac while windows sit side by side or Mission Control is open. Whether any do is looked up once after a click, an app switch or a move (`Seam.any`, `Taps.follow`). Windows hands every movement to anyone who listens for clicks, so there Deskhand returns at once.
+- **The settings window** is a second copy of the program, started with `--window`, that talks to the main one over its input and output pipes (`Side`). Closing the window ends that program, so all of its memory is given back. The main program keeps and saves the settings.
+- **While permission is missing** it looks every 2 seconds whether it has been given. That ends for good once it has.
+- `--live quietly <test app>` proves that there are no routine checks and that memory doesn't add up; `--live rest <test app> <log>` measures processor use; `--live net <test app> <log> quiet` has a silent app connect now and then while Deskhand sleeps.
+
+The Windows program is neither packed nor compiled at start, which makes the file larger (about 145 MB) and lets it open about twice as fast.
+
+## A blocked app online for a while
+
+A `Pass` lasts for a time, a number of opens or a number of connections (`Passes`). An open lasts until the app quits. The first connection over the limit blocks the app again and ends its other connections.
+
+- On the Mac connections are counted as they open: one kernel log line for each made with Apple's networking library, and one watcher entry for each ordinary socket. Only administrators get this choice, because only they may read the log. If the log ends, the pass ends.
+- With Deskhand closed the background copy goes on with time passes and blocks the others, because nobody counts.
+- On Windows the helper with administrator rights puts every block back when Deskhand closes or crashes. Connections are counted twice a second, so very short ones can be missed, and connections over UDP (such as QUIC) are not counted.
+- `--live pass <test app> <log> links|minutes|opens` proves it with a real app, and `--live side` uses the settings window the way a person would.
+
+## Tools
+
+- **Black menu bar** (`BlackBar`): a black strip between the wallpaper and the menu bar. macOS picks black or white menu text from the wallpaper file, not from what is behind the bar. Only when the text would be black, the picture is swapped for a copy with a black top, kept in Application Support; switching off or quitting puts the user's own back. One of Deskhand's icons tells the color of the text, and macOS reports when it changes.
+- **Charge limit** (`Charge`, `Limit.m`, `Sources/Power`): from 80 percent up macOS's own limit (26.4 and later) is used. It needs no password and works while the Mac sleeps. Below that, or on an older macOS, a small root helper works the chip's switch (`CHTE`, or `CH0B` and `CH0C`). It is only installed when the user asks, sleeps until macOS reports a battery change, takes nothing but a number from 20 to 100, and only from the person at the screen. Macs with firmware from macOS 26.7 or 27 no longer have that switch.
+- **Uninstall**: matches by bundle ID at a dot, so `com.maker.app` never takes files of `com.maker.apps`. Things that only share the name are shown but not ticked. Everything goes to the Trash and can be put back. `Uninstall.allowed` is the last word on what may be moved.
+- **Startup**: on the Mac `launchctl disable` and `enable`, on Windows the same marks Task Manager uses, so files and entries stay. Parts of macOS and Windows can't be changed. Processes are read every 3 seconds, only while that page is open.
+- `--live bar <folder>` tries the bar, calendar and cup in the real menu bar, `--live job` turns a real startup item off and on (macOS shows a note).
+
+## New apps and the log
+
+- **Ask first on the Mac** (`Ask.swift`, `Firewall.fresh`): a program nobody has answered for is cut off at its first report, which can be as early as its first address lookup, and stays off until there is an answer. What is on the Mac when the mode is switched on counts as answered for. Parts of macOS, and what is typed in Terminal, are never asked about. New programs are only held back while Deskhand runs.
+- **Ask first on Windows** (`Ask.cs`, `Net.Doorman`): the helper with administrator rights hears from Windows (`Win32_ProcessStartTrace`) when a program starts, blocks a new one in Windows Firewall at once and has Deskhand ask. So it asks at the start of a program, not at its first connection, and Windows wants its permission each time Deskhand starts. Rules that only wait for an answer go away when Deskhand closes.
+- **Log on the Mac** (`Journal.swift`): nothing runs until macOS reports a connection; then `nettop` is read once, at most every two seconds. A connection that is over by then is noted without its address.
+- **Log on Windows** (`Journal.cs`): reads Windows' list of TCP connections once a second while the log is on, because Windows tells ordinary programs nothing. Shorter connections and UDP can be missed. Stopped tries don't show.
+- The log is one file next to the settings, only on this computer, kept for 30 days or 20 MB. Saved settings hold neither the log nor the list of programs.
+- `--live ask <app> <log>` tries it with a never-seen app and a loose program (`Tests/loose.c`, built as `Loose` next to the test app).
+
+- Pressing keys for the user on the Mac: the release must be sent without the special key marked, or macOS believes it is held from then on (`--live text` and `keys` look for that).
+
+## Limits
+
+- The helper for limits below 80 percent has not run yet: it needs an administrator password. Its rule is checked, and reading the switch works.
+- The wallpaper swap has only been checked on pictures, because the Mac used for testing already had white menu text.
+
+- Mac blocking works by cutting an app's connections as they open. `--live net <test app> <log> hammer` proves it against an app that never stops trying: run `netoff` beside it for comparison. It can't stop programs that run as the system, and it may also cut an app's connections to this same Mac.
+- Pointer speed on the Mac uses a private macOS call and has not been tried with a real mouse.
+- "Names" in the connection list asks your own name server which name belongs to an address. It can be switched off.
+- The Windows version has only been checked off-screen on a Mac. Keeping awake, startup items, services, processes, swiping, the shared line, smooth scrolling, the connection list, the text bar and the firewall need a run on a real PC.

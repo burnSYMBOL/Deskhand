@@ -137,13 +137,14 @@ enum LiveChecks {
     /// The list of connections against what `lsof` says. Touches nothing, so it may run at any time.
     /// Deskhand's own window has to snap like any other. Stays behind everything and leaves the cursor alone.
     /// Presses F19 with every modifier, which nothing uses, and only listens. No window moves and the cursor stays free.
+    static func held() -> Bool { !CGEventSource.flagsState(.combinedSessionState).isDisjoint(with: [.maskCommand, .maskControl, .maskAlternate, .maskShift]) }
     static func keysCheck() {
         guard AX.trusted else { print("needs Accessibility"); exit(2) }
         _ = NSApplication.shared; let k = HotKeys.shared, all = 0x1B00, c = Combo(code: 0x50, mods: all); var got: [Spot] = []; k.heard = { got.append($0) }
         // Shortcuts arrive as events, so the app's event loop has to run, not just the clock.
         NSApp.finishLaunching()
         func wait(_ t: Double) { let end = Date(timeIntervalSinceNow: t); while Date() < end { if let e = NSApp.nextEvent(matching: .any, until: min(end, Date(timeIntervalSinceNow: 0.05)), inMode: .default, dequeue: true) { NSApp.sendEvent(e) } } }
-        func press() { got = []; for down in [true, false] { let e = CGEvent(keyboardEventSource: CGEventSource(stateID: .privateState), virtualKey: 0x50, keyDown: down); e?.flags = [.maskControl, .maskAlternate, .maskShift, .maskCommand, .maskSecondaryFn]; e?.post(tap: .cghidEventTap); wait(0.05) }; wait(0.4) }
+        func press() { got = []; for down in [true, false] { let e = CGEvent(keyboardEventSource: CGEventSource(stateID: .privateState), virtualKey: 0x50, keyDown: down); e?.flags = down ? [.maskControl, .maskAlternate, .maskShift, .maskCommand, .maskSecondaryFn] : []; e?.post(tap: .cghidEventTap); wait(0.05) }; wait(0.4) }
         var p = Prefs(); p.hotkeysOn = true; p.keys = Dictionary(uniqueKeysWithValues: Spot.allCases.map { ($0.rawValue, Combo.cleared) }); p.keys["left"] = c
         Store.shared.p = p; k.update(); wait(0.3); press(); ok(got == [.left], "the new keys do their action: \(got)")
         p.keys["left"] = .cleared; p.keys["center"] = c; Store.shared.p = p; k.update(); press(); ok(got == [.center], "moving the keys to another action works at once: \(got)")
@@ -151,7 +152,7 @@ enum LiveChecks {
         guard let f = NSWorkspace.shared.frontmostApplication, let u = f.bundleURL else { ok(false, "an app is in front"); return }
         p.snapSkips = [AppRef(name: "front", path: u.path, bundleID: f.bundleIdentifier ?? "")]; Store.shared.p = p; k.update(); press(); ok(got.isEmpty && k.away, "an app on the list keeps its keys")
         p.snapSkips = []; Store.shared.p = p; k.update(); press(); ok(got == [.center], "taking it off the list brings them back")
-        p.keys["center"] = .cleared; Store.shared.p = p; k.update(); press(); ok(got.isEmpty, "cleared keys do nothing")
+        p.keys["center"] = .cleared; Store.shared.p = p; k.update(); press(); ok(got.isEmpty, "cleared keys do nothing"); ok(!held(), "no key is left held")
     }
     /// A blocked test app gets a pass; it makes a new connection every half second.
     /// An app nobody has answered for, trying hard to get online; then a loose program started by macOS itself, as something nasty would be. With the log on.
@@ -352,15 +353,17 @@ enum LiveChecks {
         ok(s?.text == "lanterns", "reads the word: \(s?.text ?? "nothing")"); ok(s?.editable == true, "knows it can be edited"); print("    word at", s?.frame ?? .zero)
         guard let b = TextBar.shared.frame else { return }
         click(CGPoint(x: b.minX + 12 + 60, y: b.minY + 12 + 17)); wait(0.6) // Copy is the second button
-        ok(NSPasteboard.general.string(forType: .string) == "lanterns", "Copy button copies: \(NSPasteboard.general.string(forType: .string) ?? "")"); ok(!TextBar.shared.isShowing, "bar goes away")
+        ok(NSPasteboard.general.string(forType: .string) == "lanterns", "Copy button copies: \(NSPasteboard.general.string(forType: .string) ?? "")"); ok(!held(), "Command is not left held"); ok(!TextBar.shared.isShowing, "bar goes away")
         click(CGPoint(x: f.midX, y: f.maxY - 60)); wait(0.6) // starting on selected text would drag it instead
         click(word, times: 2); wait(0.9)
         // A made-up second double-click sometimes selects only the end of the word, also without Deskhand, so compare with what really was selected.
         let field = AX(pid: pid).child("AXFocusedUIElement"), full = field?.string("AXValue") ?? "", part = field?.string("AXSelectedText") ?? "?"
         if let b = TextBar.shared.frame { click(CGPoint(x: b.minX + 12 + 20, y: b.minY + 12 + 17)); wait(0.6) }
         let left = AX(pid: pid).child("AXFocusedUIElement")?.string("AXValue") ?? ""
-        ok(!part.isEmpty && left == full.replacingOccurrences(of: part, with: "", range: full.range(of: part)) && NSPasteboard.general.string(forType: .string) == part, "Cut button cuts “\(part)”: \(left.prefix(12))")
-        click(CGPoint(x: f.midX, y: f.maxY - 60)); wait(0.6); ok(!TextBar.shared.isShowing, "a plain click shows nothing")
+        let cut = full.replacingOccurrences(of: part, with: "", range: full.range(of: part))
+        // With a whole word macOS also takes the space that would be left over, here at the very front.
+        ok(!part.isEmpty && (left == cut || cut.first == " " && left == String(cut.dropFirst())) && NSPasteboard.general.string(forType: .string) == part, "Cut button cuts “\(part)”: \(left.prefix(12))")
+        click(CGPoint(x: f.midX, y: f.maxY - 60)); wait(0.6); ok(!TextBar.shared.isShowing, "a plain click shows nothing"); ok(!held(), "and no key is left held")
     }
 
     /// The memory it holds, as Activity Monitor counts it, in MB.

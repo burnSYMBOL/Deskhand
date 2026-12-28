@@ -62,7 +62,7 @@ enum Keys {
         let code = code(for: letter), src = CGEventSource(stateID: .combinedSessionState)
         for down in [true, false] {
             let e = CGEvent(keyboardEventSource: src, virtualKey: code, keyDown: down)
-            e?.flags = .maskCommand
+            e?.flags = down ? .maskCommand : [] // let go with Command still marked, macOS believes it is held from then on
             e?.post(tap: .cgSessionEventTap)
         }
     }
