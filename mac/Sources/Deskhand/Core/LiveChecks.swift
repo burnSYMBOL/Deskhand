@@ -38,17 +38,17 @@ enum LiveChecks {
         log = a[4]
         // These take over the cursor and the keyboard, so never start while somebody is using the Mac.
         let idle = CGEventSource.secondsSinceLastEventType(.hidSystemState, eventType: CGEventType(rawValue: ~0)!)
-        if idle < 60, what != "net", what != "netoff" { print("\(what): skipped, the Mac was used \(Int(idle)) seconds ago"); exit(3) }
+        if idle < 60, !["net", "netoff", "rest"].contains(what) { print("\(what): skipped, the Mac was used \(Int(idle)) seconds ago"); exit(3) }
         FileManager.default.createFile(atPath: log, contents: nil)
         let front = NSWorkspace.shared.frontmostApplication, cursor = NSScreen.flip(NSEvent.mouseLocation)
         let ref = AppRef(name: "Check", path: a[3], bundleID: "com.deskhand.check")
         var p = Prefs(); p.snapOn = false; p.mouseOn = false; p.barOn = false; p.mcOn = false; p.quitOn = false; p.pickerOn = false; p.netOn = false; p.menuIcon = false; p.quitOnlyListed = true; p.quitOnly = [ref]; p.blocked = [ref]
-        switch what { case "windows": p.snapOn = true; case "wheel": p.mouseOn = true; case "text": p.barOn = true; case "words": p.barOn = a.contains("bar"); case "mission": p.mcOn = true; case "quit": p.quitOn = true; case "net": p.netOn = true; default: break }
+        switch what { case "windows": p.snapOn = true; case "wheel": p.mouseOn = true; case "text": p.barOn = true; case "words": p.barOn = a.contains("bar"); case "mission": p.mcOn = true; case "quit": p.quitOn = true; case "net": p.netOn = true; case "rest": p.snapOn = true; p.mouseOn = true; p.barOn = true; p.mcOn = true; p.quitOn = true; default: break }
         Store.shared.p = p
         Engine.apply()
         wait(0.4)
-        let c = NSWorkspace.OpenConfiguration(); c.createsNewApplicationInstance = true; c.arguments = [log] + (what == "net" || what == "netoff" ? ["web"] : [])
-        c.activates = what != "net" && what != "netoff"
+        let c = NSWorkspace.OpenConfiguration(); c.createsNewApplicationInstance = true; c.arguments = [log] + (what == "net" || what == "netoff" ? ["web"] + (a.contains("hammer") ? ["hammer"] : []) : [])
+        c.activates = !["net", "netoff", "rest"].contains(what)
         var t: NSRunningApplication?
         NSWorkspace.shared.openApplication(at: URL(fileURLWithPath: a[3]), configuration: c) { x, _ in DispatchQueue.main.async { t = x } }
         for _ in 0..<50 where t == nil { wait(0.1) }
@@ -63,8 +63,11 @@ enum LiveChecks {
         case "text": textCheck()
         case "mission": missionCheck()
         case "words": wordsCheck()
+        case "rest": restCheck(ref)
         case "quit": quitCheck()
-        default: wait(4); print("   ", lines("web")); ok(said("web loaded") == (what == "net" ? 0 : 1), what == "net" ? "a web page in a blocked app does not load" : "the same page loads when not blocked"); if what == "net" { print("    tries stopped:", Firewall.shared.stops) }
+        default:
+            wait(a.contains("hammer") ? 10 : 4); print("   ", Dictionary(grouping: lines("web"), by: { $0 }).mapValues(\.count))
+            if a.contains("hammer") { let g = said("got"); print("    downloads tried:", said("got") + said("stopped") + said("nothing"), "stopped:", said("stopped")); ok(what == "net" ? g == 0 : g > 20, "\(g) downloads got through") }; ok(said("web loaded") == (what == "net" ? 0 : 1), what == "net" ? "a web page in a blocked app does not load" : "the same page loads when not blocked"); if what == "net" { print("    tries stopped:", Firewall.shared.stops) }
         }
         kill(t.processIdentifier, SIGKILL)
         CGWarpMouseCursorPosition(cursor); front?.activate()
@@ -138,6 +141,17 @@ enum LiveChecks {
         click(CGPoint(x: f.midX, y: f.maxY - 60)); wait(0.6); ok(!TextBar.shared.isShowing, "a plain click shows nothing")
     }
 
+    /// Processor use with nothing going on.
+    static func restCheck(_ ref: AppRef) {
+        func used() -> Double { var r = rusage(); getrusage(RUSAGE_SELF, &r); return Double(r.ru_utime.tv_sec + r.ru_stime.tv_sec) + Double(r.ru_utime.tv_usec + r.ru_stime.tv_usec) / 1e6 }
+        func measure(_ n: String, _ limit: Double) { wait(1.5); let a = used(); wait(12); let x = (used() - a) / 12 * 100; ok(x < limit, "\(n): \(String(format: "%.2f", x))% of one core") }
+        measure("every feature on", 1)
+        Store.shared.p.netOn = true; Store.shared.p.blocked = [AppRef(name: "None", path: "/Applications/None.app", bundleID: "none")]; Firewall.shared.update()
+        measure("a blocked app that isn't running", 1.5)
+        Store.shared.p.blocked = [ref]; Firewall.shared.update()
+        measure("a blocked app that is running", 4)
+    }
+
     /// What a made-up double-click selects, with and without the bar running.
     static func wordsCheck() {
         guard let w = windows().first(where: { $0.title == "Check window 2" }), let f = w.frame else { return }
@@ -156,13 +170,16 @@ enum LiveChecks {
         guard let t = s.thumbs.first(where: { $0.title == "Check window 1" }) else { ok(false, "test window is among them"); NSWorkspace.shared.open(URL(fileURLWithPath: "/System/Applications/Mission Control.app")); return }
         let r = MissionControl.closeRect(t), p = CGPoint(x: r.midX, y: r.midY)
         mouse(.mouseMoved, p); wait(0.3); shot("mission")
-        click(p); wait(1.2)
-        for i in 0..<4 { print("    after \(i) s:", MissionControl.shared.state().thumbs.filter { $0.title.hasPrefix("Check") }.map { "\($0.title) \($0.frame)" }); if i == 0 { shot("mission-after") }; wait(1) }
+        // Mission Control Plus has its own x in the same place and takes a real click first, so hand the click straight to Deskhand.
+        ok(MissionControl.shared.down(p, alt: false) && MissionControl.shared.up(), "Deskhand takes the click on its x")
+        let began = Date(); while windows().count > 1, Date().timeIntervalSince(began) < 4 { wait(0.05) }
+        let took = Date().timeIntervalSince(began); ok(took < 0.8, "the window closes in \(String(format: "%.2f", took)) s"); wait(0.9)
+        shot("mission-after")
         let left = windows().map(\.title)
         ok(left == ["Check window 2"], "the x closed only that window: \(left)"); ok(MissionControl.shared.showing, "Mission Control stays open")
-        ok(!MissionControl.shared.state().thumbs.contains { $0.title == "Check window 1" }, "its thumbnail is gone")
+        ok(!MissionControl.shared.state().thumbs.contains { $0.title == "Check window 1" }, "its buttons are gone")
         if let t = MissionControl.shared.state().thumbs.first(where: { $0.title == "Check window 2" }) {
-            let q = MissionControl.quitRect(t); click(CGPoint(x: q.midX, y: q.midY)); wait(0.8); ok(said("asked to quit") >= 1, "the quit button asks the app to quit")
+            let q = MissionControl.quitRect(t); _ = MissionControl.shared.down(CGPoint(x: q.midX, y: q.midY), alt: false); _ = MissionControl.shared.up(); wait(0.8); ok(said("asked to quit") >= 1, "the quit button asks the app to quit")
         } else { ok(false, "second window still listed") }
         NSWorkspace.shared.open(URL(fileURLWithPath: "/System/Applications/Mission Control.app")); wait(1.2)
         ok(!MissionControl.shared.showing, "buttons go away with Mission Control")

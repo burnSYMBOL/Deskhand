@@ -93,7 +93,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         timer?.tolerance = 0.5
         makeMainMenu()
         let atLogin = NSAppleEventManager.shared().currentAppleEvent?.paramDescriptor(forKeyword: keyAEPropData)?.enumCodeValue == keyAELaunchedAsLogInItem
-        if !Store.shared.p.welcomed || !atLogin { showWindow() }
+        if !Store.shared.p.welcomed || !atLogin, !CommandLine.arguments.contains("--quiet") { showWindow() }
     }
 
     /// Unity Hub and the Unity editors go on the "never quit" list by themselves, including ones installed later.
@@ -112,7 +112,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1000, height: 700), styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
             w.title = "Deskhand"; w.titlebarAppearsTransparent = true; w.titleVisibility = .hidden
             w.isReleasedWhenClosed = false; w.minSize = NSSize(width: 860, height: 600); w.delegate = self
-            w.contentView = NSHostingView(rootView: RootView())
+            let host = NSHostingView(rootView: RootView()); host.sizingOptions = [] // or the window grows to the height of its content
+            w.contentView = host; w.setContentSize(NSSize(width: 1000, height: 700))
             w.center(); w.setFrameAutosaveName("main")
             window = w
         }
@@ -120,7 +121,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         window?.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
     }
-    func windowWillClose(_ n: Notification) { Traffic.shared.stop(); DispatchQueue.main.async { NSApp.setActivationPolicy(.accessory) } }
+    func windowWillClose(_ n: Notification) { Traffic.shared.stop(); DispatchQueue.main.async { self.window?.contentView = nil; self.window = nil; NSApp.setActivationPolicy(.accessory) } /* a hidden window would keep animating */ }
 
     func updateMenu() {
         guard Store.shared.p.menuIcon else { if let item { NSStatusBar.system.removeStatusItem(item) }; item = nil; return }

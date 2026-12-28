@@ -17,13 +17,19 @@ final class D: NSObject, NSApplicationDelegate, WKNavigationDelegate {
         for (t, a, k) in [("Cut", #selector(NSText.cut(_:)), "x"), ("Copy", #selector(NSText.copy(_:)), "c"), ("Paste", #selector(NSText.paste(_:)), "v")] { e.addItem(withTitle: t, action: a, keyEquivalent: k) }
         NSApp.mainMenu = m
         if !CommandLine.arguments.contains("web") { NSApp.activate(ignoringOtherApps: true) }; say("ready")
+        // Never gives up: many downloads at once, each starting over the moment it ends.
+        if CommandLine.arguments.contains("hammer") {
+            let c = URLSessionConfiguration.ephemeral; c.timeoutIntervalForRequest = 5; let s = URLSession(configuration: c)
+            func go(_ u: String) { s.dataTask(with: URL(string: u + "?\(UInt32.random(in: 0...UInt32.max))")!) { d, _, _ in DispatchQueue.main.async { say(d.map { $0.count > 0 ? "got \($0.count)" : "nothing" } ?? "stopped"); DispatchQueue.main.asyncAfter(deadline: .now() + 0.02) { go(u) } } }.resume() }
+            for u in ["https://example.com/", "https://www.apple.com/robots.txt", "https://www.cloudflare.com/robots.txt", "https://www.wikipedia.org/robots.txt"] { go(u) }
+        }
         if CommandLine.arguments.contains("web") {
             let c = WKWebViewConfiguration(); c.websiteDataStore = .nonPersistent(); let v = WKWebView(frame: .init(x: 0, y: 0, width: 300, height: 200), configuration: c); v.navigationDelegate = self; web = v
             windows[0].contentView!.addSubview(v); v.load(URLRequest(url: URL(string: "https://example.com/?\(getpid())")!, timeoutInterval: 5))
         }
     }
     func webView(_ w: WKWebView, didFinish n: WKNavigation!) { say("web loaded") }
-    func webView(_ w: WKWebView, didFailProvisionalNavigation n: WKNavigation!, withError e: Error) { say("web failed \((e as NSError).code)") }
+    func webView(_ w: WKWebView, didFailProvisionalNavigation n: WKNavigation!, withError e: Error) { say("web failed \((e as NSError).code)"); if CommandLine.arguments.contains("hammer") { w.load(URLRequest(url: URL(string: "https://example.com/?\(UInt32.random(in: 0...UInt32.max))")!, timeoutInterval: 5)) } }
     var asks = 0
     // Says no the first time, so that another quitting app on this Mac can't hide whether Deskhand asked too.
     func applicationShouldTerminate(_ s: NSApplication) -> NSApplication.TerminateReply { asks += 1; say("asked to quit \(asks)"); return .terminateCancel }

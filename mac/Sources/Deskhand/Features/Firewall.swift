@@ -11,7 +11,9 @@ final class Firewall {
     private var known = Set<pid_t>()           // every process looked at so far
     private var targets: [pid_t: Target] = [:] // running processes of blocked apps
     private var rules: [(id: String, prefix: String)] = []
-    private var tick = 0
+    private var tick = 0, quick = false
+    private var young: [pid_t: UInt64] = [:]  // new processes, and until when to keep checking them
+    private var listed: [pid_t] = [] // the process list as it was last time
     private struct Target { let app: String; var channels = 0 }
 
     /// How often each blocked app was stopped since Deskhand started. Read on the main thread.
@@ -23,13 +25,13 @@ final class Firewall {
         let p = Store.shared.now
         let r = p.netOn ? p.blocked.map { (id: $0.id, prefix: $0.path) } : []
         queue.async { [self] in
-            rules = r; known = []; targets = [:]
+            rules = r; known = []; targets = [:]; listed = []; young = [:]; quick = false
             fast?.cancel(); fast = nil
             guard !rules.isEmpty else { return }
             if !watching { watching = dh_watch_connections(queue) { [weak self] in self?.connection($0! as NSDictionary) } }
             scan(cutNew: true)
             let t = DispatchSource.makeTimerSource(flags: .strict, queue: queue)
-            t.schedule(deadline: .now(), repeating: .milliseconds(5), leeway: .microseconds(500))
+            t.schedule(deadline: .now(), repeating: .milliseconds(40), leeway: .milliseconds(5))
             t.setEventHandler { [weak self] in self?.step() }
             t.resume(); fast = t
         }
@@ -57,28 +59,42 @@ final class Firewall {
         var pids = [pid_t](repeating: 0, count: 4096)
         let n = Int(proc_listallpids(&pids, Int32(pids.count * 4)))
         guard n > 0 else { return }
-        let now = Set(pids[0..<min(n, pids.count)].filter { $0 > 1 })
-        for pid in now.subtracting(known) {
-            if let id = rule(for: pid) {
-                targets[pid] = Target(app: id)
-                if cutNew { cut(pid, id, count: dh_scan(pid, true).inet > 0) }
-            }
+        let list = Array(pids[0..<min(n, pids.count)])
+        let time = DispatchTime.now().uptimeNanoseconds
+        // A process starts out under the name of the one that launched it, and says who it works for a moment later.
+        for (pid, until) in young {
+            if targets[pid] == nil, let id = rule(for: pid) { target(pid, id, cutNew) }
+            if targets[pid] != nil || time > until { young[pid] = nil }
         }
-        for gone in known.subtracting(now) { targets[gone] = nil }
+        if list == listed { return } // nothing started or ended
+        listed = list
+        let now = Set(list.filter { $0 > 1 })
+        for pid in now.subtracting(known) {
+            if let id = rule(for: pid) { target(pid, id, cutNew) } else { young[pid] = time + 2_000_000_000 }
+        }
+        for gone in known.subtracting(now) { targets[gone] = nil; young[gone] = nil }
         known = now
     }
+    private func target(_ pid: pid_t, _ id: String, _ cutNew: Bool) {
+        targets[pid] = Target(app: id)
+        if cutNew { cut(pid, id, count: dh_scan(pid, true).inet > 0) }
+    }
 
-    /// Runs 200 times a second, but only looks at blocked apps that are running (under 2 microseconds each).
+    /// Runs 200 times a second while a blocked app is running (under 2 microseconds for each), and 25 times a second otherwise.
     private func step() {
         tick &+= 1
-        if tick % 4 == 0 { scan(cutNew: true) }
-        guard !targets.isEmpty else { return }
+        if !quick || tick % 4 == 0 { scan(cutNew: true) }
+        if quick == targets.isEmpty {
+            quick.toggle()
+            fast?.schedule(deadline: .now(), repeating: .milliseconds(quick ? 5 : 40), leeway: quick ? .microseconds(500) : .milliseconds(5))
+        }
+        guard quick else { if !pending.isEmpty { flush() }; return }
         let deep = tick % 20 == 0
         for (pid, t) in targets {
             let f = dh_scan(pid, deep)
-            // A new channel is a connection made with Apple's networking library, which the watcher below can't see.
-            if Int(f.channels) > t.channels { cut(pid, t.app, count: true) }
-            else if deep, f.channels > 0 || f.inet > 0 { cut(pid, t.app, count: false) }
+            // A channel is a connection made with Apple's networking library, which the watcher below can't see. Cut on every look:
+            // an app reconnects within milliseconds, so the number of channels alone doesn't show that there is a new one.
+            if f.channels > 0 || deep && f.inet > 0 { cut(pid, t.app, count: Int(f.channels) > t.channels) }
             if Int(f.channels) != t.channels { targets[pid]?.channels = Int(f.channels) }
         }
         if deep { flush() }
@@ -88,7 +104,7 @@ final class Firewall {
         guard !rules.isEmpty else { return }
         let real = (d["processID"] as? NSNumber)?.int32Value ?? 0, acting = (d["epid"] as? NSNumber)?.int32Value ?? 0
         for pid in Set([real, acting]) where pid > 1 {
-            let id = targets[pid]?.app ?? (known.contains(pid) ? nil : rule(for: pid))
+            let id = targets[pid]?.app ?? rule(for: pid)
             guard let id else { continue }
             if targets[pid] == nil { targets[pid] = Target(app: id); known.insert(pid) }
             if let a = d["remoteAddress"] as? Data, Self.isLoopback(a) { continue }

@@ -11,6 +11,7 @@ final class MissionControl {
     private var _thumbs: [Thumb] = [], _showing = false, _hover: Hit?, _hoverThumb: Int?, swallowUp = false
     private var observer: AXObserver?, dockPID: pid_t = 0, timer: Timer?, last: [Thumb] = []
     private var buttons: [AX] = []
+    private var gone: [(title: String, frame: CGRect)] = [] // main thread only
     private var overlays: [NSPanel] = []
     private var open: [(ax: AX, title: String, frame: CGRect, app: String)] = []
     private let queue = DispatchQueue(label: "mission", qos: .userInteractive)
@@ -40,8 +41,8 @@ final class MissionControl {
     }
 
     private func begin() {
-        timer?.invalidate(); last = []
-        queue.async { self.open = Self.allWindows() }
+        timer?.invalidate(); last = []; gone = []
+        scan()
         timer = Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { [weak self] _ in self?.refresh() }
     }
     private func end() {
@@ -50,10 +51,22 @@ final class MissionControl {
         overlays.forEach { $0.orderOut(nil) }; overlays = []
     }
 
+    /// Asks all apps at the same time: one that is slow to answer must not hold up a click.
     static func allWindows() -> [(ax: AX, title: String, frame: CGRect, app: String)] {
-        NSWorkspace.shared.runningApplications.filter { $0.activationPolicy != .prohibited }.flatMap { a -> [(ax: AX, title: String, frame: CGRect, app: String)] in
-            AX(pid: a.processIdentifier, timeout: 0.15).windows.compactMap { w in w.frame.map { (w, w.title, $0, a.localizedName ?? "") } }
+        let apps = NSWorkspace.shared.runningApplications.filter { $0.activationPolicy != .prohibited }
+        var found = [[(ax: AX, title: String, frame: CGRect, app: String)]](repeating: [], count: apps.count)
+        let lock = NSLock()
+        DispatchQueue.concurrentPerform(iterations: apps.count) { i in
+            let l = AX(pid: apps[i].processIdentifier, timeout: 0.15).windows.compactMap { w in w.frame.map { (ax: w, title: w.title, frame: $0, app: apps[i].localizedName ?? "") } }
+            lock.lock(); found[i] = l; lock.unlock()
         }
+        return found.flatMap { $0 }
+    }
+    private var scanning = false // main thread only
+    private func scan() {
+        guard !scanning else { return }
+        scanning = true
+        queue.async { self.open = Self.allWindows(); DispatchQueue.main.async { self.scanning = false } }
     }
 
     private func refresh() {
@@ -63,7 +76,9 @@ final class MissionControl {
             for group in display.children() where group.string("AXIdentifier") == "mc.windows" {
                 for b in group.children() {
                     guard let f = b.frame, f.width > 60, f.height > 40 else { continue }
-                    found.append(Thumb(title: b.title, frame: f, index: found.count)); els.append(b)
+                    let title = b.title
+                    if gone.contains(where: { $0.title == title && $0.frame == f }) { continue }
+                    found.append(Thumb(title: title, frame: f, index: found.count)); els.append(b)
                 }
             }
         }
@@ -76,7 +91,7 @@ final class MissionControl {
         let new = _thumbs != found || !_showing
         _thumbs = found; _showing = true
         lock.unlock()
-        if new { queue.async { self.open = Self.allWindows() }; draw() }
+        if new { scan(); draw() }
     }
 
     static let size: CGFloat = 26
@@ -124,14 +139,37 @@ final class MissionControl {
             // Two windows that look alike: choose the thumbnail itself, so the right one is certain to be in front.
             guard let first = m.first else { return }
             let samePID = Set(m.map { all[$0].ax.pid }).count == 1
-            if quit, samePID { self.quit(all[first].ax.pid); return }
-            if m.count == 1 { Self.close(all[first].ax) } else {
+            if quit, samePID {
+                let pid = all[first].ax.pid
+                self.quit(pid)
+                self.watch(thumbs.compactMap { u in
+                    let k = Self.match(u, all.map { ($0.title, $0.frame, $0.app) })
+                    return k.isEmpty || k.contains { all[$0].ax.pid != pid } ? nil : (u, all[k[0]].ax)
+                })
+                return
+            }
+            if m.count == 1 { Self.close(all[first].ax); self.watch([(t, all[first].ax)]) } else {
                 thumb.press()
                 Thread.sleep(forTimeInterval: 0.6)
                 guard let w = Snapper.focused(), m.contains(where: { all[$0].ax.windowID == w.windowID }) else { return }
                 if quit { self.quit(w.pid) } else { Self.close(w) }
             }
         }
+    }
+    /// macOS keeps a closed window's empty place until Mission Control ends, so take the buttons off it here.
+    /// A window that stays, for example to ask about saving, keeps them.
+    private func watch(_ list: [(thumb: Thumb, ax: AX)], tries: Int = 15) {
+        func look(_ left: Int) {
+            queue.asyncAfter(deadline: .now() + 0.2) {
+                let closed = list.indices.filter { i in !AX(pid: list[i].ax.pid, timeout: 0.3).windows.contains { CFEqual($0.el, list[i].ax.el) } }
+                DispatchQueue.main.async {
+                    guard self.timer != nil else { return }
+                    for i in closed where !self.gone.contains(where: { $0.title == list[i].thumb.title && $0.frame == list[i].thumb.frame }) { self.gone.append((list[i].thumb.title, list[i].thumb.frame)) }
+                }
+                if closed.count < list.count, left > 1 { look(left - 1) }
+            }
+        }
+        look(tries)
     }
     private func quit(_ pid: pid_t) {
         guard let a = NSRunningApplication(processIdentifier: pid) else { return }

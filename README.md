@@ -25,5 +25,5 @@ One small app for windows, scrolling, selected text and internet access. Two nat
 
 ## Limits
 
-- Mac blocking works by cutting an app's connections as they open. It can't stop programs that run as the system, and it may also cut an app's connections to this same Mac.
+- Mac blocking works by cutting an app's connections as they open. `--live net <test app> <log> hammer` proves it against an app that never stops trying: run `netoff` beside it for comparison. It can't stop programs that run as the system, and it may also cut an app's connections to this same Mac.
 - The Windows version has only been checked off-screen on a Mac. Swiping, the text bar and the firewall need a run on a real PC.
