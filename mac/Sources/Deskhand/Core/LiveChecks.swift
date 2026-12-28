@@ -1,0 +1,168 @@
+import AppKit
+import CPriv
+
+/// Checks against real windows, with a throwaway app: Deskhand --live <what> <test app> <log file>
+/// Moves the cursor for a few seconds. Never touches other apps' windows.
+enum LiveChecks {
+    static var pid: pid_t = 0, log = "", bad = 0
+    static func wait(_ s: Double) {
+        let end = Date().addingTimeInterval(s)
+        while Date() < end { if let e = NSApp.nextEvent(matching: .any, until: end, inMode: .default, dequeue: true) { NSApp.sendEvent(e) } }
+    }
+    static func ok(_ c: Bool, _ w: String) { print(c ? "  ok    " : "  FAILED", w); if !c { bad += 1 } }
+    static func said(_ s: String) -> Int { (try? String(contentsOfFile: log, encoding: .utf8))?.components(separatedBy: "\n").filter { $0.hasPrefix(s) }.count ?? 0 }
+    static func lines(_ s: String) -> [String] { (try? String(contentsOfFile: log, encoding: .utf8))?.components(separatedBy: "\n").filter { $0.hasPrefix(s) } ?? [] }
+    static func windows() -> [AX] { AX(pid: pid).windows.filter { $0.title.hasPrefix("Check window") } }
+    static func near(_ a: CGRect?, _ b: CGRect?) -> Bool { guard let a, let b else { return false }; return abs(a.minX - b.minX) < 4 && abs(a.minY - b.minY) < 4 && abs(a.width - b.width) < 4 && abs(a.height - b.height) < 4 }
+    static func mouse(_ t: CGEventType, _ p: CGPoint, clicks: Int64 = 1) {
+        let e = CGEvent(mouseEventSource: nil, mouseType: t, mouseCursorPosition: p, mouseButton: .left)!
+        e.setIntegerValueField(.mouseEventClickState, value: clicks); e.post(tap: .cghidEventTap); wait(0.03)
+    }
+    static func click(_ p: CGPoint, times: Int = 1) { mouse(.mouseMoved, p); wait(0.05); for i in 1...times { mouse(.leftMouseDown, p, clicks: Int64(i)); mouse(.leftMouseUp, p, clicks: Int64(i)) } }
+    /// `direct` hands the events straight to Deskhand, for when Swish is running and keeps them to itself.
+    static func swipe(_ p: CGPoint, dx: Int32, dy: Int32, direct: Bool = false) {
+        for i in 0...7 {
+            let e = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 2, wheel1: i == 7 ? 0 : dy, wheel2: i == 7 ? 0 : dx, wheel3: 0)!
+            e.location = p
+            e.setIntegerValueField(.scrollWheelEventIsContinuous, value: 1)
+            e.setIntegerValueField(.scrollWheelEventScrollPhase, value: i == 0 ? 1 : i == 7 ? 4 : 2)
+            if direct { _ = Swipes.shared.scroll(e) } else { e.post(tap: .cghidEventTap) }; wait(0.02)
+        }
+    }
+    static func shot(_ n: String) { let t = Process(); t.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture"); t.arguments = ["-x", "-t", "jpg", (log as NSString).deletingLastPathComponent + "/" + n + ".jpg"]; try? t.run(); t.waitUntilExit() }
+
+    static func run(_ what: String) -> Never {
+        NSApp.setActivationPolicy(.accessory); NSApp.finishLaunching()
+        let a = CommandLine.arguments
+        guard AX.trusted, a.count >= 5 else { print("needs Accessibility and a test app"); exit(2) }
+        log = a[4]
+        // These take over the cursor and the keyboard, so never start while somebody is using the Mac.
+        let idle = CGEventSource.secondsSinceLastEventType(.hidSystemState, eventType: CGEventType(rawValue: ~0)!)
+        if idle < 60, what != "net", what != "netoff" { print("\(what): skipped, the Mac was used \(Int(idle)) seconds ago"); exit(3) }
+        FileManager.default.createFile(atPath: log, contents: nil)
+        let front = NSWorkspace.shared.frontmostApplication, cursor = NSScreen.flip(NSEvent.mouseLocation)
+        let ref = AppRef(name: "Check", path: a[3], bundleID: "com.deskhand.check")
+        var p = Prefs(); p.snapOn = false; p.mouseOn = false; p.barOn = false; p.mcOn = false; p.quitOn = false; p.pickerOn = false; p.netOn = false; p.menuIcon = false; p.quitOnlyListed = true; p.quitOnly = [ref]; p.blocked = [ref]
+        switch what { case "windows": p.snapOn = true; case "wheel": p.mouseOn = true; case "text": p.barOn = true; case "mission": p.mcOn = true; case "quit": p.quitOn = true; case "net": p.netOn = true; default: break }
+        Store.shared.p = p
+        Engine.apply()
+        wait(0.4)
+        let c = NSWorkspace.OpenConfiguration(); c.createsNewApplicationInstance = true; c.arguments = [log] + (what == "net" || what == "netoff" ? ["web"] : [])
+        c.activates = what != "net" && what != "netoff"
+        var t: NSRunningApplication?
+        NSWorkspace.shared.openApplication(at: URL(fileURLWithPath: a[3]), configuration: c) { x, _ in DispatchQueue.main.async { t = x } }
+        for _ in 0..<50 where t == nil { wait(0.1) }
+        guard let t else { print("test app did not open"); exit(2) }
+        pid = t.processIdentifier
+        for _ in 0..<50 where said("ready") == 0 { wait(0.1) }
+        wait(0.8)
+        print(what)
+        switch what {
+        case "windows": windowsCheck()
+        case "wheel", "wheeloff": wheelCheck()
+        case "text": textCheck()
+        case "mission": missionCheck()
+        case "quit": quitCheck()
+        default: wait(4); print("   ", lines("web")); ok(said("web loaded") == (what == "net" ? 0 : 1), what == "net" ? "a web page in a blocked app does not load" : "the same page loads when not blocked"); if what == "net" { print("    tries stopped:", Firewall.shared.stops) }
+        }
+        kill(t.processIdentifier, SIGKILL)
+        CGWarpMouseCursorPosition(cursor); front?.activate()
+        wait(0.2)
+        exit(bad == 0 ? 0 : 1)
+    }
+
+    static func windowsCheck() {
+        guard let w = windows().first(where: { $0.title == "Check window 2" }), let start = w.frame, let s = NSScreen.main else { ok(false, "test window found"); return }
+        let u = s.usable, gap = Store.shared.now.gap
+        for spot in [Spot.left, .right, .full, .topRight, .leftThird] {
+            Snapper.shared.queue.sync { _ = Snapper.shared.place(w, spot) }
+            ok(near(w.frame, spot.frame(in: u, gap: gap)), "\(spot.label): \(w.frame ?? .zero)")
+        }
+        ok(NSScreen.main!.usable.contains(w.frame!), "stays clear of the Dock and menu bar")
+        Snapper.shared.queue.sync { _ = Snapper.shared.place(w, .restore) }
+        ok(near(w.frame, start), "goes back where it was")
+        func bar() -> CGPoint { let f = w.frame!; return CGPoint(x: f.midX + 60, y: f.minY + 12) }
+        let down: Int32 = Wheel.natural ? -14 : 14
+        for (name, dx, dy, spot) in [("swipe up", Int32(0), down, Spot.full), ("swipe left", -14, 0, .left), ("swipe right", 14, 0, .right)] {
+            let q = bar(); mouse(.mouseMoved, q); wait(0.1)
+            let ev = NSEvent(cgEvent: CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1, wheel1: 1, wheel2: 0, wheel3: 0)!)!
+            // Made-up events aren't marked as natural, so aim them the other way.
+            let f: Int32 = ev.isDirectionInvertedFromDevice ? 1 : -1
+            swipe(q, dx: dx * f, dy: (Wheel.natural ? dy : -dy) * f, direct: true); wait(0.6)
+            // Another window app on this Mac may answer the same swipe afterwards, so look at what Deskhand itself did.
+            ok(Snapper.shared.last?.spot == spot && near(Snapper.shared.last?.frame, spot.frame(in: u, gap: gap)), "\(name) on the title bar: \(Snapper.shared.last?.frame ?? .zero), now \(w.frame ?? .zero)")
+        }
+        print("    title bar swipes that reached Deskhand:", Swipes.shared.begun)
+        ok(said("scroll") == 0, "the app never saw the swipe")
+        Snapper.shared.queue.sync { _ = Snapper.shared.place(w, .restore) }
+        let c = CGPoint(x: w.frame!.midX, y: w.frame!.midY); mouse(.mouseMoved, c); let was = w.frame; swipe(c, dx: 0, dy: 10); wait(0.4)
+        ok(near(w.frame, was), "scrolling inside the window moves nothing"); ok(said("scroll") > 0, "and the app gets that scroll")
+        if !AppleTiling.on || CommandLine.arguments.contains("edge") {
+            let q = bar(); mouse(.mouseMoved, q); mouse(.leftMouseDown, q)
+            for i in 1...20 { mouse(.leftMouseDragged, CGPoint(x: q.x - q.x * CGFloat(i) / 20, y: q.y + 60)) }
+            wait(0.2); shot("edge"); mouse(.leftMouseUp, CGPoint(x: 0, y: q.y + 60)); wait(0.8)
+            ok(Snapper.shared.last?.spot == .left, "dragging to the left edge snaps left: \(w.frame ?? .zero)")
+        }
+        Snapper.shared.act(.left, on: w, offerOther: false); wait(0.3)
+        Store.shared.p.pickerOn = true
+        Snapper.shared.act(.left, on: w); wait(1.6); shot("picker"); OtherHalf.shared.hide()
+    }
+
+    static func wheelCheck() {
+        guard let f = windows().first?.frame else { ok(false, "test window found"); return }
+        let c = CGPoint(x: f.midX, y: f.midY); mouse(.mouseMoved, c); wait(0.2)
+        for _ in 0..<3 { let e = CGEvent(scrollWheelEvent2Source: nil, units: .line, wheelCount: 1, wheel1: -2, wheel2: 0, wheel3: 0)!; e.location = c; e.post(tap: .cghidEventTap); wait(0.1) }
+        wait(0.4); print("    wheel sent -2, app got", lines("scroll"))
+    }
+
+    static func textCheck() {
+        guard let w = windows().first(where: { $0.title == "Check window 2" }), let f = w.frame else { ok(false, "test window found"); return }
+        let saved = Clip.save(); defer { Clip.restore(saved) }
+        NSPasteboard.general.clearContents(); NSPasteboard.general.setString("from the clipboard", forType: .string)
+        let word = CGPoint(x: f.minX + 70, y: f.minY + 46)
+        click(word, times: 2); wait(0.9)
+        ok(TextBar.shared.isShowing, "bar appears after double-clicking a word"); shot("textbar")
+        let s = Selection.read(near: word, pid: pid)
+        ok(s?.text == "lanterns", "reads the word: \(s?.text ?? "nothing")"); ok(s?.editable == true, "knows it can be edited"); print("    word at", s?.frame ?? .zero)
+        guard let b = TextBar.shared.frame else { return }
+        click(CGPoint(x: b.minX + 12 + 60, y: b.minY + 12 + 17)); wait(0.6) // Copy is the second button
+        ok(NSPasteboard.general.string(forType: .string) == "lanterns", "Copy button copies: \(NSPasteboard.general.string(forType: .string) ?? "")"); ok(!TextBar.shared.isShowing, "bar goes away")
+        click(CGPoint(x: f.midX, y: f.maxY - 60)); wait(0.6) // starting on selected text would drag it instead
+        click(word, times: 2); wait(0.9); print("    selected before Cut:", Selection.read(near: word, pid: pid)?.text ?? "nothing")
+        if let b = TextBar.shared.frame { click(CGPoint(x: b.minX + 12 + 20, y: b.minY + 12 + 17)); wait(0.6) }
+        let left = AX(pid: pid).child("AXFocusedUIElement")?.string("AXValue") ?? ""
+        ok(left.hasPrefix(" some words"), "Cut button cuts: \(left.prefix(12))")
+        click(CGPoint(x: f.midX, y: f.maxY - 60)); wait(0.6); ok(!TextBar.shared.isShowing, "a plain click shows nothing")
+    }
+
+    static func missionCheck() {
+        NSWorkspace.shared.open(URL(fileURLWithPath: "/System/Applications/Mission Control.app")); wait(1.6)
+        let s = MissionControl.shared.state()
+        ok(!s.thumbs.isEmpty, "\(s.thumbs.count) windows found")
+        guard let t = s.thumbs.first(where: { $0.title == "Check window 1" }) else { ok(false, "test window is among them"); NSWorkspace.shared.open(URL(fileURLWithPath: "/System/Applications/Mission Control.app")); return }
+        let r = MissionControl.closeRect(t), p = CGPoint(x: r.midX, y: r.midY)
+        mouse(.mouseMoved, p); wait(0.3); shot("mission")
+        click(p); wait(1.2)
+        let left = windows().map(\.title)
+        ok(left == ["Check window 2"], "the x closed only that window: \(left)"); ok(MissionControl.shared.showing, "Mission Control stays open")
+        ok(!MissionControl.shared.state().thumbs.contains { $0.title == "Check window 1" }, "its thumbnail is gone")
+        if let t = MissionControl.shared.state().thumbs.first(where: { $0.title == "Check window 2" }) {
+            let q = MissionControl.quitRect(t); click(CGPoint(x: q.midX, y: q.midY)); wait(0.8); ok(said("asked to quit") >= 1, "the quit button asks the app to quit")
+        } else { ok(false, "second window still listed") }
+        NSWorkspace.shared.open(URL(fileURLWithPath: "/System/Applications/Mission Control.app")); wait(1.2)
+        ok(!MissionControl.shared.showing, "buttons go away with Mission Control")
+    }
+
+    static func quitCheck() {
+        let w = windows(); ok(w.count == 2 && QuitOnClose.windowCount(pid) == 2, "sees both windows")
+        w[0].closeButton?.press(); wait(2)
+        ok(QuitOnClose.shared.recent.isEmpty, "one window left: not quit")
+        windows().first?.set("AXMinimized", kCFBooleanTrue); wait(1.5)
+        ok(QuitOnClose.windowCount(pid) == 1 && QuitOnClose.shared.recent.isEmpty, "a minimized window counts as open")
+        windows().first?.set("AXMinimized", kCFBooleanFalse); wait(1)
+        let before = said("asked to quit")
+        windows().first?.closeButton?.press(); wait(2.2)
+        print("    windows:", QuitOnClose.windowCount(pid), "ax:", AX(pid: pid).windows.map(\.title), "server:", ScreenWindow.list([.optionAll]).filter { $0.pid == pid && $0.layer == 0 }.map { "\($0.id) \(Int($0.frame.width))x\(Int($0.frame.height)) a\($0.alpha) space \(dh_window_elsewhere($0.id))" })
+        ok(QuitOnClose.windowCount(pid) == 0, "no windows left"); ok(QuitOnClose.shared.recent.count == 1, "last window closed: Deskhand asks it to quit"); ok(said("asked to quit") > before, "the app got the request (\(said("asked to quit")))")
+    }
+}

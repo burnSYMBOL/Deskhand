@@ -1,0 +1,11 @@
+import AppKit
+
+let args = CommandLine.arguments
+if args.contains("--checks") || args.contains("--shots") || args.contains("--live") { Store.defaults = UserDefaults(suiteName: "deskhand.checks")!; Store.defaults.removePersistentDomain(forName: "deskhand.checks") }
+let app = NSApplication.shared
+if args.contains("--checks") { Checks.run() }
+if let i = args.firstIndex(of: "--shots") { Shots.run(to: args.count > i + 1 ? args[i + 1] : ".") }
+if let i = args.firstIndex(of: "--live") { LiveChecks.run(args.count > i + 1 ? args[i + 1] : "all") }
+app.delegate = AppDelegate.shared
+app.setActivationPolicy(.accessory)
+app.run()

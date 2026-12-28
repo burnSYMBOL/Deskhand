@@ -1,0 +1,211 @@
+import AppKit
+import CPriv
+
+/// Keeps chosen apps off the internet by closing each connection the moment it opens.
+/// No password, no system extension: it only touches processes that belong to the signed-in user.
+final class Firewall {
+    static let shared = Firewall()
+    private let queue = DispatchQueue(label: "net", qos: .userInteractive)
+    private var watching = false
+    private var fast: DispatchSourceTimer?
+    private var known = Set<pid_t>()           // every process looked at so far
+    private var targets: [pid_t: Target] = [:] // running processes of blocked apps
+    private var rules: [(id: String, prefix: String)] = []
+    private var tick = 0
+    private struct Target { let app: String; var channels = 0 }
+
+    /// How often each blocked app was stopped since Deskhand started. Read on the main thread.
+    private(set) var stops: [String: Int] = [:]
+    private(set) var lastStop: [String: Date] = [:]
+    private var pending: [String: Int] = [:]
+
+    func update() {
+        let p = Store.shared.now
+        let r = p.netOn ? p.blocked.map { (id: $0.id, prefix: $0.path) } : []
+        queue.async { [self] in
+            rules = r; known = []; targets = [:]
+            fast?.cancel(); fast = nil
+            guard !rules.isEmpty else { return }
+            if !watching { watching = dh_watch_connections(queue) { [weak self] in self?.connection($0! as NSDictionary) } }
+            scan(cutNew: true)
+            let t = DispatchSource.makeTimerSource(flags: .strict, queue: queue)
+            t.schedule(deadline: .now(), repeating: .milliseconds(5), leeway: .microseconds(500))
+            t.setEventHandler { [weak self] in self?.step() }
+            t.resume(); fast = t
+        }
+    }
+
+    static func path(_ pid: pid_t) -> String {
+        var b = [CChar](repeating: 0, count: 4096)
+        return proc_pidpath(pid, &b, 4096) > 0 ? String(cString: b) : ""
+    }
+
+    static func matches(_ path: String, _ rule: String) -> Bool { !path.isEmpty && (path == rule || path.hasPrefix(rule + "/")) }
+
+    /// The blocked app a process belongs to: by where its program is, or by the app it works for.
+    private func rule(for pid: pid_t) -> String? {
+        let own = Self.path(pid)
+        if let r = rules.first(where: { Self.matches(own, $0.prefix) }) { return r.id }
+        let boss = dh_responsible(pid)
+        guard boss != pid, boss > 1 else { return nil }
+        let p = Self.path(boss)
+        return rules.first { Self.matches(p, $0.prefix) }?.id
+    }
+
+    /// Finds processes that started since last time.
+    private func scan(cutNew: Bool) {
+        var pids = [pid_t](repeating: 0, count: 4096)
+        let n = Int(proc_listallpids(&pids, Int32(pids.count * 4)))
+        guard n > 0 else { return }
+        let now = Set(pids[0..<min(n, pids.count)].filter { $0 > 1 })
+        for pid in now.subtracting(known) {
+            if let id = rule(for: pid) {
+                targets[pid] = Target(app: id)
+                if cutNew { cut(pid, id, count: dh_scan(pid, true).inet > 0) }
+            }
+        }
+        for gone in known.subtracting(now) { targets[gone] = nil }
+        known = now
+    }
+
+    /// Runs 200 times a second, but only looks at blocked apps that are running (under 2 microseconds each).
+    private func step() {
+        tick &+= 1
+        if tick % 4 == 0 { scan(cutNew: true) }
+        guard !targets.isEmpty else { return }
+        let deep = tick % 20 == 0
+        for (pid, t) in targets {
+            let f = dh_scan(pid, deep)
+            // A new channel is a connection made with Apple's networking library, which the watcher below can't see.
+            if Int(f.channels) > t.channels { cut(pid, t.app, count: true) }
+            else if deep, f.channels > 0 || f.inet > 0 { cut(pid, t.app, count: false) }
+            if Int(f.channels) != t.channels { targets[pid]?.channels = Int(f.channels) }
+        }
+        if deep { flush() }
+    }
+
+    private func connection(_ d: NSDictionary) {
+        guard !rules.isEmpty else { return }
+        let real = (d["processID"] as? NSNumber)?.int32Value ?? 0, acting = (d["epid"] as? NSNumber)?.int32Value ?? 0
+        for pid in Set([real, acting]) where pid > 1 {
+            let id = targets[pid]?.app ?? (known.contains(pid) ? nil : rule(for: pid))
+            guard let id else { continue }
+            if targets[pid] == nil { targets[pid] = Target(app: id); known.insert(pid) }
+            if let a = d["remoteAddress"] as? Data, Self.isLoopback(a) { continue }
+            cut(pid, id, count: (d["provider"] as? String ?? "").hasPrefix("TCP"))
+        }
+    }
+
+    static func isLoopback(_ a: Data) -> Bool {
+        let b = [UInt8](a)
+        guard b.count >= 8 else { return false }
+        if b[1] == UInt8(AF_INET) { return b[4] == 127 }
+        if b[1] == UInt8(AF_INET6), b.count >= 24 { return b[8..<23].allSatisfy { $0 == 0 } && b[23] == 1 }
+        return false
+    }
+
+    private func cut(_ pid: pid_t, _ app: String, count: Bool) {
+        dh_cut(pid)
+        if count { pending[app, default: 0] += 1 }
+    }
+    private func flush() {
+        guard !pending.isEmpty else { return }
+        let p = pending; pending = [:]
+        DispatchQueue.main.async {
+            for (k, v) in p { self.stops[k, default: 0] += v; self.lastStop[k] = Date() }
+        }
+    }
+}
+
+/// How much every app is sending and receiving, from Apple's own `nettop`. Only runs while its page is open.
+final class Traffic: ObservableObject {
+    static let shared = Traffic()
+    struct App: Identifiable { let ref: AppRef; var down = 0.0, up = 0.0, total = 0.0, seen = Date(); var id: String { ref.id } }
+    @Published private(set) var apps: [String: App] = [:]
+    @Published private(set) var history: [(down: Double, up: Double)] = Array(repeating: (0, 0), count: 60)
+    private var task: Process?
+    private var buffer = Data()
+    private var last: [String: (Double, Double)] = [:]
+    private var owner: [pid_t: AppRef] = [:]
+    private var round: [String: (AppRef, Double, Double)] = [:]
+    private var rounds = 0
+
+    func start() {
+        guard task == nil else { return }
+        last = [:]; rounds = 0; buffer = Data(); owner = [:]; round = [:]
+        let t = Process(), out = Pipe()
+        t.executableURL = URL(fileURLWithPath: "/usr/bin/nettop")
+        t.arguments = ["-P", "-L", "0", "-s", "1", "-x", "-n", "-t", "external", "-J", "bytes_in,bytes_out"]
+        t.standardOutput = out; t.standardError = FileHandle.nullDevice; t.standardInput = FileHandle.nullDevice
+        out.fileHandleForReading.readabilityHandler = { [weak self] h in
+            let d = h.availableData
+            if d.isEmpty { h.readabilityHandler = nil; return }
+            DispatchQueue.main.async { self?.feed(d) }
+        }
+        do { try t.run(); task = t } catch { task = nil }
+    }
+    func stop() { task?.terminate(); task = nil }
+
+    private func feed(_ d: Data) {
+        buffer.append(d)
+        while let i = buffer.firstIndex(of: 10) {
+            let line = String(decoding: buffer[buffer.startIndex..<i], as: UTF8.self)
+            buffer.removeSubrange(buffer.startIndex...i)
+            // Each round starts with a line of column names.
+            if line.hasPrefix(",") || line.hasPrefix("time") { finish(); continue }
+            if let r = Self.parse(line) { add(r) }
+        }
+    }
+    /// "Google Chrome H.812,5120,900," -> (812, 5120, 900)
+    static func parse(_ line: String) -> (key: String, pid: pid_t, down: Double, up: Double)? {
+        let c = line.split(separator: ",", omittingEmptySubsequences: false)
+        guard c.count >= 3, let dot = c[0].lastIndex(of: "."), let pid = pid_t(c[0][c[0].index(after: dot)...]), let a = Double(c[1]), let b = Double(c[2]) else { return nil }
+        return (String(c[0]), pid, a, b)
+    }
+    private func add(_ r: (key: String, pid: pid_t, down: Double, up: Double)) {
+        let old = last[r.key]
+        last[r.key] = (r.down, r.up)
+        guard let ref = app(r.pid) else { return }
+        let d = old.map { max(0, r.down - $0.0) } ?? 0, u = old.map { max(0, r.up - $0.1) } ?? 0
+        let sum = round[ref.id] ?? (ref, 0, 0)
+        round[ref.id] = (ref, sum.1 + d, sum.2 + u)
+    }
+    private func app(_ pid: pid_t) -> AppRef? {
+        if let r = owner[pid] { return r }
+        for p in [dh_responsible(pid), pid] {
+            let path = Firewall.path(p)
+            if let r = path.range(of: ".app/") {
+                let a = AppRef(url: URL(fileURLWithPath: String(path[..<r.lowerBound]) + ".app"))
+                owner[pid] = a
+                return a
+            }
+        }
+        return nil
+    }
+    private func finish() {
+        guard !round.isEmpty else { return }
+        rounds += 1
+        var next = apps
+        for k in next.keys { next[k]!.down = 0; next[k]!.up = 0 }
+        for (k, v) in round {
+            var a = next[k] ?? App(ref: v.0)
+            a.down = v.1; a.up = v.2; a.total += v.1 + v.2; a.seen = Date()
+            next[k] = a
+        }
+        apps = next.filter { $0.value.seen.timeIntervalSinceNow > -30 }
+        history.removeFirst()
+        history.append((round.values.reduce(0) { $0 + $1.1 }, round.values.reduce(0) { $0 + $1.2 }))
+        round = [:]
+        if rounds % 30 == 0 { owner = [:] }
+    }
+    static func rate(_ b: Double) -> String {
+        if b < 1 { return "0 KB/s" }
+        if b < 1_000_000 { return String(format: b < 10_000 ? "%.1f KB/s" : "%.0f KB/s", b / 1000) }
+        return String(format: "%.1f MB/s", b / 1_000_000)
+    }
+    /// Made-up numbers for pictures of the page.
+    func fake(_ a: [App]) {
+        apps = Dictionary(uniqueKeysWithValues: a.map { ($0.id, $0) })
+        history = (0..<60).map { i in let x = Double(i); return (700_000 + 600_000 * sin(x / 6) * cos(x / 13), 160_000 + 120_000 * cos(x / 4)) }
+    }
+}

@@ -1,0 +1,147 @@
+import AppKit
+import Combine
+
+/// An app the user put on one of the lists.
+struct AppRef: Codable, Hashable, Identifiable {
+    var name: String
+    var path: String
+    var bundleID: String
+    var id: String { bundleID.isEmpty ? path : bundleID }
+
+    init(name: String, path: String, bundleID: String) { self.name = name; self.path = path; self.bundleID = bundleID }
+
+    init(url: URL) {
+        let b = Bundle(url: url)
+        path = url.path
+        bundleID = b?.bundleIdentifier ?? ""
+        name = FileManager.default.displayName(atPath: url.path).replacingOccurrences(of: ".app", with: "")
+    }
+
+    init?(running a: NSRunningApplication) {
+        guard let u = a.bundleURL ?? a.executableURL else { return nil }
+        self.init(name: a.localizedName ?? u.deletingPathExtension().lastPathComponent, path: u.path, bundleID: a.bundleIdentifier ?? "")
+    }
+
+    var icon: NSImage { IconCache.icon(path) }
+    var isInstalled: Bool { FileManager.default.fileExists(atPath: path) }
+}
+
+enum IconCache {
+    private static let cache = NSCache<NSString, NSImage>()
+    static func icon(_ path: String) -> NSImage {
+        if let i = cache.object(forKey: path as NSString) { return i }
+        let i = NSWorkspace.shared.icon(forFile: path)
+        i.size = NSSize(width: 64, height: 64)
+        cache.setObject(i, forKey: path as NSString)
+        return i
+    }
+}
+
+struct BarButton: Codable, Hashable, Identifiable {
+    enum Kind: String, Codable, CaseIterable {
+        case cut, copy, paste, link, url, define, speak, upper, lower, title, shortcut
+    }
+    var id = UUID().uuidString
+    var kind: Kind
+    var name: String
+    var symbol: String
+    /// The web address (with {text} in it) or the name of the shortcut.
+    var value = ""
+    var on = true
+    var custom = false
+
+    static let builtIn: [BarButton] = [
+        .init(id: "cut", kind: .cut, name: "Cut", symbol: "scissors"),
+        .init(id: "copy", kind: .copy, name: "Copy", symbol: "doc.on.doc"),
+        .init(id: "paste", kind: .paste, name: "Paste", symbol: "doc.on.clipboard"),
+        .init(id: "link", kind: .link, name: "Open link", symbol: "link"),
+        .init(id: "search", kind: .url, name: "Search the web", symbol: "magnifyingglass", value: "https://www.google.com/search?q={text}"),
+        .init(id: "translate", kind: .url, name: "Translate", symbol: "character.bubble", value: "https://translate.google.com/?sl=auto&tl=en&op=translate&text={text}"),
+        .init(id: "define", kind: .define, name: "Look up in Dictionary", symbol: "character.book.closed", on: false),
+        .init(id: "speak", kind: .speak, name: "Read aloud", symbol: "speaker.wave.2", on: false),
+        .init(id: "maps", kind: .url, name: "Show on a map", symbol: "map", value: "https://maps.apple.com/?q={text}", on: false),
+        .init(id: "wiki", kind: .url, name: "Wikipedia", symbol: "books.vertical", value: "https://en.wikipedia.org/w/index.php?search={text}", on: false),
+        .init(id: "upper", kind: .upper, name: "UPPER CASE", symbol: "textformat.size.larger", on: false),
+        .init(id: "lower", kind: .lower, name: "lower case", symbol: "textformat.size.smaller", on: false),
+        .init(id: "title", kind: .title, name: "Title Case", symbol: "textformat", on: false),
+    ]
+}
+
+struct Prefs: Codable, Equatable {
+    // Windows
+    var snapOn = true
+    var swipeOn = true
+    var dragOn = true
+    var hotkeysOn = true
+    var pickerOn = true
+    var gap = 6.0
+    var downMinimizes = false
+    // Mouse
+    var mouseOn = true
+    var magicMouse = true
+    // Text bar
+    var barOn = true
+    var barKeyboard = false
+    var barButtons = BarButton.builtIn
+    var barSkips: [AppRef] = []
+    // Mission Control
+    var mcOn = true
+    var mcXQuits = false
+    var mcShowQuit = true
+    // Quit on close
+    var quitOn = true
+    var quitOnlyListed = false
+    var quitNever: [AppRef] = []
+    var quitOnly: [AppRef] = []
+    // Internet
+    var netOn = true
+    var blocked: [AppRef] = []
+    // General
+    var menuIcon = true
+    var welcomed = false
+    var importsOffered = false
+}
+
+final class Store: ObservableObject {
+    static let shared = Store()
+    static var defaults = UserDefaults.standard
+    private let key = "prefs"
+    private let lock = NSLock()
+    private var copy = Prefs()
+
+    @Published var p = Prefs() {
+        didSet {
+            guard p != oldValue else { return }
+            lock.lock(); copy = p; lock.unlock()
+            save()
+            changed.send(oldValue)
+        }
+    }
+    /// Sent after a change, with the settings as they were before.
+    let changed = PassthroughSubject<Prefs, Never>()
+
+    /// A copy that any thread may read.
+    var now: Prefs { lock.lock(); defer { lock.unlock() }; return copy }
+
+    private init() {
+        var first = Prefs()
+        if let d = Self.defaults.data(forKey: key), let old = Self.read(d) { first = old }
+        // New versions may add buttons: put them after the ones already there.
+        for b in BarButton.builtIn where !first.barButtons.contains(where: { $0.id == b.id }) { first.barButtons.append(b) }
+        p = first; copy = first
+    }
+
+    /// Settings saved by an older version lack newer keys, so lay them over the defaults.
+    static func read(_ data: Data) -> Prefs? {
+        guard let base = try? JSONEncoder().encode(Prefs()),
+              var all = try? JSONSerialization.jsonObject(with: base) as? [String: Any],
+              let old = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
+        all.merge(old) { _, o in o }
+        guard let merged = try? JSONSerialization.data(withJSONObject: all) else { return nil }
+        return try? JSONDecoder().decode(Prefs.self, from: merged)
+    }
+
+    private func save() {
+        if let d = try? JSONEncoder().encode(p) { Self.defaults.set(d, forKey: key) }
+    }
+}
