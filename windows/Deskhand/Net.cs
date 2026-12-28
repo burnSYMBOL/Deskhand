@@ -109,16 +109,20 @@ static class Net
         _pipe = new NamedPipeServerStream(name, PipeDirection.InOut, 1, PipeTransmissionMode.Byte, PipeOptions.Asynchronous);
         if (!(Side.Open ? await Side.Raise(name) : Raise(name))) { _pipe.Dispose(); _pipe = null; return "Nothing was changed, because Windows was not given permission."; }
         await _pipe.WaitForConnectionAsync(new CancellationTokenSource(TimeSpan.FromSeconds(60)).Token);
-        var from = new StreamReader(_pipe); _out = new StreamWriter(_pipe);
+        var mine = _pipe; var from = new StreamReader(mine); _out = new StreamWriter(_pipe);
         // Two kinds of lines come back: the answer to an order, and "new" with the path of a program that was held back.
         _ = Task.Run(async () =>
         {
-            try { while (await from.ReadLineAsync() is { } l) if (l.StartsWith("new ")) { var path = JsonSerializer.Deserialize<string>(l[4..])!; Avalonia.Threading.Dispatcher.UIThread.Post(() => Ask.Want(path)); } else _answer?.TrySetResult(l); }
+            try { while (await from.ReadLineAsync() is { } l) if (l.StartsWith("new ")) { var path = JsonSerializer.Deserialize<string>(l[4..])!; Avalonia.Threading.Dispatcher.UIThread.Post(() => Ask.Want(path)); } else if (l.StartsWith("blind ")) Blind(l[6..]); else _answer?.TrySetResult(l); }
             catch (Exception e) when (e is IOException or ObjectDisposedException or JsonException) { Program.Log("Firewall helper: " + e.Message); }
-            _asking = false; _answer?.TrySetResult(null);
+            if (mine != _pipe) return; // a later helper has taken over
+            if (_asking && Prefs.Now.AskOn) Blind("The firewall helper stopped."); _asking = false; _answer?.TrySetResult(null);
         });
         return null;
     }
+
+    /// <summary>New programs aren't noticed any more. Nobody may believe they are.</summary>
+    static void Blind(string why) { Program.Log("Not watching: " + why); Avalonia.Threading.Dispatcher.UIThread.Post(() => { Side.Trouble = "Nobody is watching for new apps. Turn asking off and on again. " + why; Side.Tell(); }); }
 
     // ---- The helper, running as administrator ----
 
@@ -142,7 +146,8 @@ static class Net
             {
                 if (_known == null || !Newcomer.IsNew(path, _known, windows, me) || _held.ContainsKey(path!) || _blocked.Any(b => b.Path.Equals(path, StringComparison.OrdinalIgnoreCase))) return;
                 bool told = _held.Keys.Any(h => Newcomer.Key(h) == Newcomer.Key(path!)); _held[path!] = new($"{Held}{path!.Split('\\')[^1]} {Mark(path)}", path);
-                write([.. _blocked, .. _held.Values]); if (!told) tell(path);
+                try { write([.. _blocked, .. _held.Values]); } catch { _held.Remove(path); throw; } // not blocked, so not held
+                if (!told) tell(path);
             }
         }
         /// <summary>Deskhand has closed. Nobody is left to ask, or to end an app's time online, so only the lasting blocks stay.</summary>
@@ -151,9 +156,9 @@ static class Net
 
     public static int Helper(string pipe)
     {
-        using var p = new NamedPipeClientStream(".", pipe, PipeDirection.InOut);
+        using var p = new NamedPipeClientStream(".", pipe, PipeDirection.InOut, PipeOptions.Asynchronous); // without this, Windows holds back every message while the helper waits for an order
         p.Connect(20000);
-        using var r = new StreamReader(p); using var w = new StreamWriter(p) { AutoFlush = true };
+        using var r = new StreamReader(p); using var raw = new StreamWriter(p) { AutoFlush = true }; var w = TextWriter.Synchronized(raw); // two threads write
         var door = new Doorman(Write, x => w.WriteLine("new " + JsonSerializer.Serialize(x)), Environment.GetFolderPath(Environment.SpecialFolder.Windows), Environment.ProcessPath); bool watching = false;
         try
         {
@@ -161,7 +166,7 @@ static class Net
                 try
                 {
                     var o = JsonSerializer.Deserialize<Order>(line)!; door.Obey(o, () => w.WriteLine("ok"));
-                    if (o.Known != null) { if (!watching) { watching = true; new Thread(() => Watch(door.Started)) { IsBackground = true }.Start(); } foreach (var x in Newcomer.Running().Distinct(StringComparer.OrdinalIgnoreCase)) door.Started(x); }
+                    if (o.Known != null) { if (!watching) { watching = true; new Thread(() => { Watch(door.Started, no => w.WriteLine("blind " + no.ReplaceLineEndings(" "))); watching = false; }) { IsBackground = true }.Start(); } foreach (var x in Newcomer.Running().Distinct(StringComparer.OrdinalIgnoreCase)) door.Started(x); }
                 }
                 catch (Exception e) when (e is not IOException) { w.WriteLine("Windows Firewall could not be changed: " + e.Message.ReplaceLineEndings(" ")); }
         }
@@ -170,15 +175,20 @@ static class Net
         return 0;
     }
     /// <summary>Windows tells about every program that starts. Nothing is looked at in between.</summary>
-    static void Watch(Action<string?> started)
+    static void Watch(Action<string?> started, Action<string> blind)
     {
         try
         {
             dynamic wmi = ((dynamic)Activator.CreateInstance(Type.GetTypeFromProgID("WbemScripting.SWbemLocator")!)!).ConnectServer(".", @"root\cimv2");
             dynamic news = wmi.ExecNotificationQuery("SELECT * FROM Win32_ProcessStartTrace");
-            while (true) { dynamic e = news.NextEvent(-1); started(Win.PathOf(Convert.ToUInt32(e.Properties_.Item("ProcessID").Value))); }
+            while (true)
+            {
+                dynamic e = news.NextEvent(-1); string? path = Win.PathOf(Convert.ToUInt32(e.Properties_.Item("ProcessID").Value));
+                try { started(path); } catch (Exception x) when (x is not IOException) { blind($"{path} could not be held back: {x.Message}"); } // the next one may work
+            }
         }
-        catch (Exception e) { Program.Log("Watching for new programs: " + e.Message); }
+        catch (IOException) { } // Deskhand has closed
+        catch (Exception e) { try { blind(e.Message); } catch (IOException) { } }
     }
     static void Write(List<Rule> want)
     {
