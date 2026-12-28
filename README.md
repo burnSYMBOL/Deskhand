@@ -18,13 +18,15 @@ One small app for windows, scrolling, selected text and internet access. Two nat
 
 ## Build
 
-    mac/make.sh            # dist/mac: app and .dmg (signed without any name or email; refuses to build otherwise)
+    mac/make.sh            # dist/mac: app and .dmg (no person's name or email in the signature; refuses to build otherwise)
+    mac/sign-setup.sh      # once: makes the "Deskhand" certificate, so macOS keeps the Accessibility permission between versions
     windows/build.sh       # dist/windows: one .exe each for Intel/AMD and Arm PCs, built on a Mac
 
 ## Check
 
     Deskhand.app/Contents/MacOS/Deskhand --checks          # logic
     mac/Tests/guard.sh <Deskhand.app> <test app>           # blocking goes on when Deskhand is closed or crashes
+    Deskhand --live own                                    # Deskhand's own window snaps and its page follows
     Deskhand --live <what> <test app> <log>                # real windows; only starts when the Mac has been idle for a minute
     dotnet windows/tools/Checks/bin/Release/net10.0/Checks.dll <folder>   # logic, clicks and page pictures, off-screen
 

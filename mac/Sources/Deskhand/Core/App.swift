@@ -115,18 +115,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
 
     func showWindow(_ page: Page? = nil) {
         if let page { Nav.shared.page = page }
-        if window == nil {
-            let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1000, height: 700), styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
-            w.title = "Deskhand"; w.titlebarAppearsTransparent = true; w.titleVisibility = .hidden
-            w.isReleasedWhenClosed = false; w.minSize = NSSize(width: 860, height: 600); w.delegate = self
-            let host = NSHostingView(rootView: RootView()); host.sizingOptions = [] // or the window grows to the height of its content
-            w.contentView = host; w.setContentSize(NSSize(width: 1000, height: 700))
-            w.center(); w.setFrameAutosaveName("main")
-            window = w
-        }
+        if window == nil { window = makeWindow(); window?.setFrameAutosaveName("main") }
         NSApp.setActivationPolicy(.regular)
         window?.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
+    }
+    func makeWindow() -> NSWindow {
+        let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1000, height: 700), styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
+        w.title = "Deskhand"; w.titlebarAppearsTransparent = true; w.titleVisibility = .hidden
+        w.isReleasedWhenClosed = false; w.minSize = NSSize(width: 860, height: 600); w.delegate = self
+        let host = NSHostingView(rootView: RootView()); host.sizingOptions = [] // or the window grows to the height of its content
+        w.contentView = host; w.setContentSize(NSSize(width: 1000, height: 700))
+        w.center()
+        return w
     }
     func windowWillClose(_ n: Notification) { Traffic.shared.stop(); DispatchQueue.main.async { self.window?.contentView = nil; self.window = nil; NSApp.setActivationPolicy(.accessory) } /* a hidden window would keep animating */ }
 

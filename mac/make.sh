@@ -1,10 +1,12 @@
 #!/bin/bash
 # Builds Deskhand.app and a .dmg for Apple silicon into ../dist/mac.
-# Signed without any name or email in it. macOS then asks for the Accessibility permission again after each update.
-# SIGN="Developer ID Application: ..." uses a certificate instead; one with an email address in it is refused.
+# Signed with a certificate made on this Mac by sign-setup.sh. Its only name is "Deskhand": no person, no email.
+# As it stays the same, macOS keeps the Accessibility permission from one version to the next.
+# Without it the app is signed ad hoc, and macOS asks for the permission again after each update.
+# SIGN="Developer ID Application: ..." uses another certificate; one with an email address in it is refused.
 set -euo pipefail
 cd "$(dirname "$0")"
-V=$(cat ../VERSION); OUT=../dist/mac; APP=$OUT/Deskhand.app; W=$(mktemp -d); trap 'rm -rf "$W"' EXIT
+V=$(cat ../VERSION); OUT=../dist/mac; APP=$OUT/Deskhand.app; W=$(mktemp -d); LIST=(); done_() { rm -rf "$W"; [ ${#LIST[@]} -eq 0 ] || security list-keychains -d user -s "${LIST[@]}"; }; trap done_ EXIT
 swift build -c release --arch arm64 2>&1 | grep -E "error|Compiling|Build" | tail -3
 rm -rf "$OUT"; mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources" "$W/i.iconset"
 cp "$(swift build -c release --arch arm64 --show-bin-path)/Deskhand" "$APP/Contents/MacOS/"
@@ -35,7 +37,15 @@ cat > "$APP/Contents/Info.plist" <<P
 P
 plutil -lint "$APP/Contents/Info.plist" >/dev/null
 xattr -cr "$APP"
-codesign --force --options runtime --timestamp=none --sign "${SIGN:--}" "$APP"
+K="$HOME/Library/Application Support/Deskhand Signing"; KEY=()
+if [ -z "${SIGN:-}" ] && [ -f "$K/deskhand.keychain-db" ]; then
+  security unlock-keychain -p "$(cat "$K/key")" "$K/deskhand.keychain-db"
+  # codesign only looks in listed keychains: list ours while signing, then put the list back.
+  while IFS= read -r l; do l="${l#*\"}"; LIST+=("${l%\"*}"); done < <(security list-keychains -d user)
+  security list-keychains -d user -s "${LIST[@]}" "$K/deskhand.keychain-db"
+  SIGN=$(cat "$K/id"); KEY=(--keychain "$K/deskhand.keychain-db")
+fi
+codesign --force --options runtime --timestamp=none ${KEY[@]+"${KEY[@]}"} --sign "${SIGN:--}" "$APP"
 codesign --verify --strict "$APP"
 # An Apple Development certificate carries the owner's Apple ID email: never let that out.
 if codesign -dvvv "$APP" 2>&1 | grep -q '@' || LC_ALL=C grep -aqE 'Apple Development|@(gmail|icloud|me|outlook)\.com' "$APP/Contents/MacOS/Deskhand"; then echo "STOPPED: an email address is in the signature"; rm -rf "$APP"; exit 1; fi

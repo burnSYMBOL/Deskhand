@@ -10,9 +10,11 @@ struct AX {
         AXUIElementSetMessagingTimeout(el, timeout)
     }
 
+    /// macOS answers questions about our own windows right on the asking thread, and a window sized anywhere but on the main thread keeps its old contents.
+    private func safely<T>(_ f: () -> T) -> T { !Thread.isMainThread && pid == getpid() ? DispatchQueue.main.sync(execute: f) : f() }
+
     func raw(_ name: String) -> CFTypeRef? {
-        var v: CFTypeRef?
-        return AXUIElementCopyAttributeValue(el, name as CFString, &v) == .success ? v : nil
+        safely { var v: CFTypeRef?; return AXUIElementCopyAttributeValue(el, name as CFString, &v) == .success ? v : nil }
     }
     func string(_ name: String) -> String? { raw(name) as? String }
     func bool(_ name: String) -> Bool? { raw(name) as? Bool }
@@ -22,15 +24,14 @@ struct AX {
     }
     func children(_ name: String = "AXChildren") -> [AX] { (raw(name) as? [AXUIElement] ?? []).map(AX.init) }
     func param(_ name: String, _ arg: CFTypeRef) -> CFTypeRef? {
-        var v: CFTypeRef?
-        return AXUIElementCopyParameterizedAttributeValue(el, name as CFString, arg, &v) == .success ? v : nil
+        safely { var v: CFTypeRef?; return AXUIElementCopyParameterizedAttributeValue(el, name as CFString, arg, &v) == .success ? v : nil }
     }
     func canSet(_ name: String) -> Bool {
-        var b: DarwinBoolean = false
-        return AXUIElementIsAttributeSettable(el, name as CFString, &b) == .success && b.boolValue
+        safely { var b: DarwinBoolean = false; return AXUIElementIsAttributeSettable(el, name as CFString, &b) == .success && b.boolValue }
     }
-    @discardableResult func set(_ name: String, _ v: CFTypeRef) -> Bool { AXUIElementSetAttributeValue(el, name as CFString, v) == .success }
-    @discardableResult func press() -> Bool { AXUIElementPerformAction(el, kAXPressAction as CFString) == .success }
+    @discardableResult func set(_ name: String, _ v: CFTypeRef) -> Bool { safely { AXUIElementSetAttributeValue(el, name as CFString, v) == .success } }
+    @discardableResult func press() -> Bool { act(kAXPressAction) }
+    @discardableResult func act(_ name: String) -> Bool { safely { AXUIElementPerformAction(el, name as CFString) == .success } }
 
     static func rect(_ v: CFTypeRef?) -> CGRect? {
         guard let v, CFGetTypeID(v) == AXValueGetTypeID() else { return nil }

@@ -186,7 +186,7 @@ final class Snapper {
     }
 }
 
-extension AXUIElement { func raise() { AXUIElementPerformAction(self, kAXRaiseAction as CFString) } }
+extension AXUIElement { func raise() { AX(self).act(kAXRaiseAction) } }
 
 /// The see-through shape that shows where a window is about to land.
 final class Ghost {

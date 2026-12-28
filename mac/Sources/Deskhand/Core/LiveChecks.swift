@@ -35,6 +35,7 @@ enum LiveChecks {
         NSApp.setActivationPolicy(.accessory); NSApp.finishLaunching()
         let a = CommandLine.arguments
         if what == "links" { linksCheck(); exit(bad == 0 ? 0 : 1) }
+        if what == "own" { ownCheck(); exit(bad == 0 ? 0 : 1) }
         guard AX.trusted, a.count >= 5 else { print("needs Accessibility and a test app"); exit(2) }
         log = a[4]
         // These take over the cursor and the keyboard, so never start while somebody is using the Mac.
@@ -116,6 +117,27 @@ enum LiveChecks {
     }
 
     /// The list of connections against what `lsof` says. Touches nothing, so it may run at any time.
+    /// Deskhand's own window has to snap like any other. Stays behind everything and leaves the cursor alone.
+    static func ownCheck() {
+        guard AX.trusted else { print("needs Accessibility"); exit(2) }
+        let w = AppDelegate.shared.makeWindow(), was = w.frame; w.orderBack(nil); wait(1.2)
+        guard let me = AX(pid: getpid()).windows.first(where: { $0.windowID == CGWindowID(w.windowNumber) }) else { ok(false, "finds its own window"); return }
+        /// How far the page itself reaches, read from a picture of it: the last column that isn't one flat color.
+        func drawn() -> CGFloat {
+            guard let v = w.contentView, let r = v.bitmapImageRepForCachingDisplay(in: v.bounds) else { return 0 }
+            v.cacheDisplay(in: v.bounds, to: r); let k = CGFloat(r.pixelsWide) / v.bounds.width
+            if let d = r.representation(using: .png, properties: [:]) { try? d.write(to: URL(fileURLWithPath: NSTemporaryDirectory() + "deskhand-own.png")) }
+            for x in stride(from: r.pixelsWide - 1, to: 0, by: -4) { var c = Set<String>(); for y in stride(from: 0, to: r.pixelsHigh, by: 4) { if let p = r.colorAt(x: x, y: y) { c.insert(String(format: "%.2f%.2f%.2f%.2f", p.redComponent, p.greenComponent, p.blueComponent, p.alphaComponent)) } }; if c.count > 1 { return CGFloat(x) / k } }
+            return 0
+        }
+        for spot in [Spot.full, .left, .almost, .restore] {
+            Snapper.shared.act(spot, on: me, offerOther: false); wait(1.2)
+            let c = w.contentView?.frame.size ?? .zero, edge = drawn()
+            ok(c.width == w.frame.width && edge > c.width - 60, "\(spot.label): the page fills the window, \(Int(edge)) of \(Int(w.frame.width)) wide")
+        }
+        ok(abs(w.frame.width - was.width) < 3 && abs(w.frame.height - was.height) < 3, "Put back gives the old size: \(w.frame.size)")
+        w.orderOut(nil)
+    }
     static func linksCheck() {
         let sock = socket(AF_INET, SOCK_DGRAM, 0); defer { close(sock) } // a connection of our own to look for; nothing is sent
         var to = sockaddr_in(); to.sin_len = 16; to.sin_family = UInt8(AF_INET); to.sin_port = UInt16(9).bigEndian; inet_pton(AF_INET, "192.0.2.1", &to.sin_addr)
