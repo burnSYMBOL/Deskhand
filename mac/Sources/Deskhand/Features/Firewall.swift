@@ -37,6 +37,8 @@ final class Firewall {
         }
     }
 
+    func stop() { queue.sync { rules = []; targets = [:]; fast?.cancel(); fast = nil } }
+
     static func path(_ pid: pid_t) -> String {
         var b = [CChar](repeating: 0, count: 4096)
         return proc_pidpath(pid, &b, 4096) > 0 ? String(cString: b) : ""

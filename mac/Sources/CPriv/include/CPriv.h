@@ -1,6 +1,7 @@
 // The handful of macOS functions Apple ships without headers. Everything is looked up at run time,
 // so a missing one turns a feature off instead of stopping the app from opening.
 #pragma once
+#include <notify.h>
 #include <ApplicationServices/ApplicationServices.h>
 #include <dispatch/dispatch.h>
 #include <stdbool.h>

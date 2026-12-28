@@ -2,6 +2,7 @@ import AppKit
 
 let args = CommandLine.arguments
 if args.contains("--checks") || args.contains("--shots") || args.contains("--live") { Store.defaults = UserDefaults(suiteName: "deskhand.checks")!; Store.defaults.removePersistentDomain(forName: "deskhand.checks") }
+if args.contains("--guard") { Guard.run() }
 let app = NSApplication.shared
 if args.contains("--checks") { Checks.run() }
 if let i = args.firstIndex(of: "--shots") { Shots.run(to: args.count > i + 1 ? args[i + 1] : ".") }

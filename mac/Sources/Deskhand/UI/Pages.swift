@@ -400,6 +400,9 @@ struct GeneralPage: View {
                 Switch("Show in the menu bar", store.p.menuIcon ? nil : "Open Deskhand again from Applications to see this window", $store.p.menuIcon)
             }
             Card {
+                Switch("Keep blocking apps when Deskhand is closed", Guard.settled ? "Also after a restart. macOS lists it under Login Items as Deskhand" : "Move Deskhand to your Applications folder first", $store.p.netStays)
+            }
+            Card {
                 Row(title: "Accessibility permission", note: "Needed for windows, the text bar, Mission Control and quit on close") {
                     if live.trusted { Label("Allowed", systemImage: "checkmark.circle.fill").foregroundStyle(Color.brand).font(.system(size: 12.5, weight: .medium)) } else { Button("Allow…") { Trust.ask() } }
                 }

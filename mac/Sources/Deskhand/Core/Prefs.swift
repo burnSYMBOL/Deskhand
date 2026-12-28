@@ -95,6 +95,7 @@ struct Prefs: Codable, Equatable {
     var quitOnly: [AppRef] = []
     // Internet
     var netOn = true
+    var netStays = true // keep blocking while Deskhand is closed
     var blocked: [AppRef] = []
     // General
     var menuIcon = true
@@ -139,6 +140,13 @@ final class Store: ObservableObject {
         all.merge(old) { _, o in o }
         guard let merged = try? JSONSerialization.data(withJSONObject: all) else { return nil }
         return try? JSONDecoder().decode(Prefs.self, from: merged)
+    }
+
+    /// For the background copy, which has to see what Deskhand saved.
+    func reload() {
+        Self.defaults.synchronize()
+        guard let d = Self.defaults.data(forKey: key), let new = Self.read(d) else { return }
+        lock.lock(); copy = new; lock.unlock()
     }
 
     private func save() {

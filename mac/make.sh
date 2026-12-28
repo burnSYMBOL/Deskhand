@@ -1,7 +1,7 @@
 #!/bin/bash
 # Builds Deskhand.app and a .dmg for Apple silicon into ../dist/mac.
-# Signs with your Apple Development certificate when there is one, so macOS remembers the Accessibility permission across
-# updates. That certificate has your Apple ID email in it: run ADHOC=1 ./make.sh for a copy to share with others.
+# Signed without any name or email in it. macOS then asks for the Accessibility permission again after each update.
+# SIGN="Developer ID Application: ..." uses a certificate instead; one with an email address in it is refused.
 set -euo pipefail
 cd "$(dirname "$0")"
 V=$(cat ../VERSION); OUT=../dist/mac; APP=$OUT/Deskhand.app; W=$(mktemp -d); trap 'rm -rf "$W"' EXIT
@@ -35,9 +35,10 @@ cat > "$APP/Contents/Info.plist" <<P
 P
 plutil -lint "$APP/Contents/Info.plist" >/dev/null
 xattr -cr "$APP"
-ID=-; [ -n "${ADHOC:-}" ] || ID=$(security find-identity -v -p codesigning | awk '/Apple Development/{print $2; exit}'); ID=${ID:--}
-codesign --force --options runtime --timestamp=none --sign "$ID" "$APP"
+codesign --force --options runtime --timestamp=none --sign "${SIGN:--}" "$APP"
 codesign --verify --strict "$APP"
+# An Apple Development certificate carries the owner's Apple ID email: never let that out.
+if codesign -dvvv "$APP" 2>&1 | grep -q '@' || LC_ALL=C grep -aqE 'Apple Development|@(gmail|icloud|me|outlook)\.com' "$APP/Contents/MacOS/Deskhand"; then echo "STOPPED: an email address is in the signature"; rm -rf "$APP"; exit 1; fi
 mkdir "$W/dmg"; ditto "$APP" "$W/dmg/Deskhand.app"; ln -s /Applications "$W/dmg/Applications"
 hdiutil create -quiet -volname "Deskhand $V" -srcfolder "$W/dmg" -fs HFS+ -format UDZO -ov "$OUT/Deskhand-$V-mac-apple-silicon.dmg"
 ls -lh "$OUT"

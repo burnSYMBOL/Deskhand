@@ -56,6 +56,7 @@ enum Engine {
         if old.mcOn != new.mcOn { MissionControl.shared.update() }
         if old.quitOn != new.quitOn { QuitOnClose.shared.update() }
         if old.netOn != new.netOn || old.blocked != new.blocked { Firewall.shared.update() }
+        if old.netOn != new.netOn || old.netStays != new.netStays || old.blocked != new.blocked { Guard.update() }
         if old.menuIcon != new.menuIcon { AppDelegate.shared.updateMenu() }
     }
 }
@@ -88,6 +89,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         Store.shared.changed.sink { Engine.apply($0, Store.shared.p) }.store(in: &bag)
         Live.shared.refresh()
         Engine.apply()
+        Guard.takeOver()
         updateMenu()
         timer = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { _ in Live.shared.refresh(); MissionControl.shared.checkDock() }
         timer?.tolerance = 0.5
