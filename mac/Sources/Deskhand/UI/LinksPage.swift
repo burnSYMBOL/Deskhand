@@ -5,6 +5,7 @@ struct LinkTable: View {
     @ObservedObject var store = Store.shared
     let links: [Link]
     let flip: (AppRef) -> Void
+    let custom: (AppRef) -> Void
     @State private var find = ""
     @State private var picked: Link.ID?
     @State private var order = [KeyPathComparator(\Link.app.name, comparator: .localizedStandard)]
@@ -16,7 +17,7 @@ struct LinkTable: View {
             (waiting || l.state != .waiting) && (f.isEmpty || [l.app.name, l.part, l.where_, l.address, l.portText, l.proto, l.stateText].contains { $0.localizedCaseInsensitiveContains(f) })
         }.sorted(using: order + [KeyPathComparator(\Link.app.name, comparator: .localizedStandard), KeyPathComparator(\Link.address), KeyPathComparator(\Link.id)])
     }
-    private func isBlocked(_ a: AppRef) -> Bool { store.p.blocked.contains { $0.id == a.id } }
+    private func isBlocked(_ a: AppRef) -> Bool { store.p.isCut(a) }
 
     var body: some View {
         let shown = rows
@@ -59,6 +60,7 @@ struct LinkTable: View {
                 if let l = links.first(where: { ids.contains($0.id) }) {
                     Button("Copy address") { NSPasteboard.general.clearContents(); NSPasteboard.general.setString(l.address, forType: .string) }
                     if l.mine { Button(isBlocked(l.app) ? "Let \(l.app.name) back on" : "Cut off \(l.app.name)") { flip(l.app) } }
+                    if store.p.blocked.contains(where: { $0.id == l.app.id }) { Menu("Let it online for a while") { PassItems(app: l.app, custom: custom) } }
                 }
             }
             .font(.system(size: 12)).tableStyle(.inset(alternatesRowBackgrounds: true)).scrollContentBackground(.hidden)

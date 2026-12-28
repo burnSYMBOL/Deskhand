@@ -97,7 +97,7 @@ final class QuitOnClose {
                 DispatchQueue.main.async {
                     self.recent.insert((a.localizedName ?? "App", Date()), at: 0)
                     self.recent = Array(self.recent.prefix(5))
-                    Live.shared.objectWillChange.send()
+                    Side.shared.tell()
                 }
             }
         }

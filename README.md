@@ -17,6 +17,8 @@ One small app for windows, scrolling, selected text and internet access. Two nat
 | Close and quit buttons in Mission Control | yes | Task View already has them |
 | Quit apps when their last window closes | yes | Windows apps already do |
 | Block apps from the internet | stays on when Deskhand is closed | Windows Firewall, stays when closed |
+| Let a blocked app online for a while: minutes, opens or connections | yes, time goes on when Deskhand is closed | yes, ends when Deskhand closes |
+| Save every setting in one file, restore it, and undo that | yes | yes |
 | Live list of every connection: app, address, port, type, state | also speed and stopped tries | yes |
 
 ## Build
@@ -39,10 +41,21 @@ One small app for windows, scrolling, selected text and internet access. Two nat
 Nothing: there are no routine checks. macOS and Windows say when a program starts, a mouse is plugged in, the permission or a setting changes, or a window may have moved.
 
 - **Blocking on the Mac** sleeps until something connects. The connection watcher reports ordinary sockets, and the kernel's log (`log stream`, `flow_entry_alloc`) names the program behind every connection made with Apple's networking library, about a millisecond after it opens. Deskhand then looks 200 times a second until 0.4 seconds after the last report. If the log can't be read (only administrators may), it keeps looking all the time instead, so blocking never depends on it.
+- **Mouse movement** only reaches Deskhand on the Mac while windows sit side by side or Mission Control is open. Whether any do is looked up once after a click, an app switch or a move (`Seam.any`, `Taps.follow`). Windows hands every movement to anyone who listens for clicks, so there Deskhand returns at once.
+- **The settings window** is a second copy of the program, started with `--window`, that talks to the main one over its input and output pipes (`Side`). Closing the window ends that program, so all of its memory is given back. The main program keeps and saves the settings.
 - **While permission is missing** it looks every 2 seconds whether it has been given. That ends for good once it has.
 - `--live quietly <test app>` proves that there are no routine checks and that memory doesn't add up; `--live rest <test app> <log>` measures processor use; `--live net <test app> <log> quiet` has a silent app connect now and then while Deskhand sleeps.
 
 The Windows program is neither packed nor compiled at start, which makes the file larger (about 145 MB) and lets it open about twice as fast.
+
+## A blocked app online for a while
+
+A `Pass` lasts for a time, a number of opens or a number of connections (`Passes`). An open lasts until the app quits. The first connection over the limit blocks the app again and ends its other connections.
+
+- On the Mac connections are counted as they open: one kernel log line for each made with Apple's networking library, and one watcher entry for each ordinary socket. Only administrators get this choice, because only they may read the log. If the log ends, the pass ends.
+- With Deskhand closed the background copy goes on with time passes and blocks the others, because nobody counts.
+- On Windows the helper with administrator rights puts every block back when Deskhand closes or crashes. Connections are counted twice a second, so very short ones can be missed, and connections over UDP (such as QUIC) are not counted.
+- `--live pass <test app> <log> links|minutes|opens` proves it with a real app, and `--live side` uses the settings window the way a person would.
 
 ## Limits
 

@@ -11,26 +11,48 @@ final class Taps {
 
     func start() {
         guard !running, AX.trusted else { return }
-        let types: [CGEventType] = [.scrollWheel, .leftMouseDown, .leftMouseDragged, .leftMouseUp, .mouseMoved]
+        let types: [CGEventType] = [.scrollWheel, .leftMouseDown, .leftMouseDragged, .leftMouseUp]
         let mask = types.reduce(CGEventMask(0)) { $0 | 1 << $1.rawValue }
         guard let t = CGEvent.tapCreate(tap: .cgSessionEventTap, place: .headInsertEventTap, options: .defaultTap, eventsOfInterest: mask,
                                         callback: { _, type, event, _ in Taps.shared.handle(type, event) }, userInfo: nil) else { return }
         tap = t; running = true
+        // Movement comes in through a second one that is off unless something on the screen reacts to the cursor. While it is off macOS doesn't wake Deskhand at all.
+        moves = CGEvent.tapCreate(tap: .cgSessionEventTap, place: .headInsertEventTap, options: .listenOnly, eventsOfInterest: 1 << CGEventType.mouseMoved.rawValue,
+                                  callback: { _, type, event, _ in Taps.shared.handle(type, event, moves: true) }, userInfo: nil)
+        let m = moves
+        if let m { CGEvent.tapEnable(tap: m, enable: false) }
         let th = Thread { [weak self] in
             let src = CFMachPortCreateRunLoopSource(nil, t, 0)
             self?.loop = CFRunLoopGetCurrent()
             CFRunLoopAddSource(CFRunLoopGetCurrent(), src, .commonModes)
+            if let m { CFRunLoopAddSource(CFRunLoopGetCurrent(), CFMachPortCreateRunLoopSource(nil, m, 0), .commonModes) }
             CGEvent.tapEnable(tap: t, enable: true)
             CFRunLoopRun()
         }
         th.name = "input"; th.qualityOfService = .userInteractive
         th.start()
+        lock.lock(); let on = !reasons.isEmpty; lock.unlock()
+        if on, let m { CGEvent.tapEnable(tap: m, enable: true) }
     }
 
-    func handle(_ type: CGEventType, _ e: CGEvent) -> Unmanaged<CGEvent>? {
+    /// Who needs to know where the cursor is. Nobody, most of the time.
+    enum Reason { case neighbors, mission }
+    private var moves: CFMachPort?, reasons = Set<Reason>()
+    private let lock = NSLock()
+    private(set) var heard = 0 // movements that came in, for the checks
+    var following: Bool { lock.lock(); defer { lock.unlock() }; return !reasons.isEmpty }
+    func follow(_ why: Reason, _ on: Bool) {
+        lock.lock(); defer { lock.unlock() }
+        let was = !reasons.isEmpty
+        if on { reasons.insert(why) } else { reasons.remove(why) }
+        if was != !reasons.isEmpty, let moves { CGEvent.tapEnable(tap: moves, enable: !was) }
+    }
+
+    func handle(_ type: CGEventType, _ e: CGEvent, moves m: Bool = false) -> Unmanaged<CGEvent>? {
         let pass = Unmanaged.passUnretained(e)
         switch type {
         case .tapDisabledByTimeout, .tapDisabledByUserInput:
+            if m { lock.lock(); if !reasons.isEmpty, let moves { CGEvent.tapEnable(tap: moves, enable: true) }; lock.unlock(); return pass }
             if let tap { CGEvent.tapEnable(tap: tap, enable: true) }
             DispatchQueue.main.async { Live.shared.refresh() } // perhaps the permission was taken away
             return pass
@@ -38,7 +60,7 @@ final class Taps {
             if Smooth.isOurs(e) { return pass }
             return Swipes.shared.scroll(e) || Wheel.shared.scroll(e) || Smooth.shared.scroll(e) ? nil : pass
         case .mouseMoved:
-            MissionControl.shared.moved(e.location); SeamDrag.shared.moved(e.location)
+            heard &+= 1; MissionControl.shared.moved(e.location); SeamDrag.shared.moved(e.location)
         case .leftMouseDown:
             SeamDrag.shared.changed()
             if MissionControl.shared.down(e.location, alt: Store.shared.now.mcKey.held(e.flags)) { return nil }

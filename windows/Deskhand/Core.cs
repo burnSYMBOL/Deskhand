@@ -154,6 +154,13 @@ public sealed class Prefs
     public bool NetList { get; set; }
     public bool NetWaiting { get; set; }
     public List<AppRef> Blocked { get; set; } = [];
+    /// <summary>Blocked apps that may go online for a while. They end when Deskhand closes.</summary>
+    public List<Pass> Passes { get; set; } = [];
+    public Pass? PassOf(AppRef a) => Passes.FirstOrDefault(p => p.App == a.Id);
+    public bool IsCut(AppRef a) => Blocked.Any(b => b.Same(a)) && PassOf(a) == null;
+    public void Block(AppRef a) { Passes = [.. Passes.Where(p => p.App != a.Id)]; if (!Blocked.Any(b => b.Same(a))) Blocked = [.. Blocked, a]; }
+    public void Free(AppRef a) { Passes = [.. Passes.Where(p => p.App != a.Id)]; Blocked = [.. Blocked.Where(b => !b.Same(a))]; }
+    public void Let(Pass p) => Passes = [.. Passes.Where(x => x.App != p.App), p];
     public string Accent { get; set; } = Deskhand.Accent.First;
     public bool Tray { get; set; } = true;
     public bool Welcomed { get; set; }
@@ -166,6 +173,11 @@ public sealed class Prefs
 
     public void Own(Spot s, Combo? c) { var k = new Dictionary<Spot, Combo>(Keys); if (c is { } v) k[s] = v; else k.Remove(s); Keys = k; }
     public static bool Lists(List<AppRef> list, string? exe) => exe != null && list.Count > 0 && list.Any(a => a.Id == exe.ToLowerInvariant());
+
+    static readonly JsonSerializerOptions OneLine = new(Json) { WriteIndented = false };
+    public string Text() => JsonSerializer.Serialize(this, OneLine);
+    /// <summary>Uses these settings from now on.</summary>
+    public static void Take(Prefs p) { Now = p; Set(_ => { }); }
 
     public static Prefs Parse(string s)
     {

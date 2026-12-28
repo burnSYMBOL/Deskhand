@@ -21,6 +21,8 @@ enum Shots {
         s.p.quitNever = QuitOnClose.unityApps() + [app("/System/Applications/Music.app")]
         s.p.blocked = ["/System/Applications/Chess.app", "/System/Applications/Stocks.app", "/System/Applications/News.app"].map(app)
         Live.shared.trusted = true
+        let time = Pass.make(s.p.blocked[1].id, .minutes, 14), links = Pass.make(s.p.blocked[2].id, .links, 10)
+        s.p.passes = [time, links]; WindowSide.shared.fake(Facts(trusted: true, used: [links.id: 3]))
         let names = ["/System/Applications/Mail.app", "/System/Applications/Music.app", "/System/Applications/Messages.app", "/System/Applications/Maps.app", "/System/Applications/App Store.app", "/System/Applications/Photos.app", "/Applications/Safari.app", "/System/Applications/Podcasts.app"]
         Traffic.shared.fake(names.enumerated().map { i, n in Traffic.App(ref: app(n), down: [1200, 640_000, 90, 0, 2_400_000, 30_000, 210_000, 0][i], up: [800, 9000, 300, 0, 40_000, 900_000, 12_000, 0][i], total: Double(1000 - i)) }, Self.links(app))
         func shoot<V: View>(_ v: V, _ name: String, _ size: CGSize, dark: Bool) {
@@ -50,6 +52,7 @@ enum Shots {
         Nav.shared.page = .internet; shoot(RootView(), "internet-light", size, dark: false)
         Store.defaults.set(true, forKey: "netList"); shoot(RootView(), "connections-light", size, dark: false); shoot(RootView(), "connections-dark", size, dark: true); Store.defaults.set(false, forKey: "netList")
         shoot(ButtonEditor(b: BarButton(kind: .url, name: "YouTube", symbol: "play.rectangle", value: "https://www.youtube.com/results?search_query={text}", custom: true)), "editor", CGSize(width: 460, height: 380), dark: false)
+        for k in Pass.Kind.allCases { shoot(PassEditor(app: s.p.blocked[0], kind: k, number: 25).background(Color.page), "pass-\(k.rawValue)", CGSize(width: 400, height: 290), dark: k == .opens) }
         exit(0)
     }
 }

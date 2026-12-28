@@ -1,7 +1,7 @@
 import AppKit
 import SwiftUI
 
-enum Spot: String, CaseIterable, Identifiable {
+enum Spot: String, CaseIterable, Identifiable, Codable {
     case full, left, right, top, bottom, topLeft, topRight, bottomLeft, bottomRight
     case almost, leftThird, middleThird, rightThird, leftTwoThirds, rightTwoThirds, center, restore, nextScreen, pair, minimize
     var id: String { rawValue }

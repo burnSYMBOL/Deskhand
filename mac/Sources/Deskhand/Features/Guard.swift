@@ -27,15 +27,21 @@ enum Guard {
             while true {
                 while flock(fd, LOCK_EX) != 0 {} // waits here for as long as Deskhand is open
                 while handover.wait(timeout: .now()) == .success {}
-                Store.shared.reload()
-                Firewall.shared.update()
-                handover.wait()
+                Store.shared.reload(); Firewall.closed = true
+                repeat { Firewall.shared.update() } while !Self.over(handover) // again whenever an app's time online is up
                 Firewall.shared.stop()
                 flock(fd, LOCK_UN)
                 Thread.sleep(forTimeInterval: 1) // Deskhand takes it now
             }
         }
         dispatchMain()
+    }
+
+    /// Waits for Deskhand to come back. False when an app has to be blocked again first.
+    private static func over(_ handover: DispatchSemaphore) -> Bool {
+        let now = Date(), p = Store.shared.now
+        guard let next = p.passes.compactMap(\.until).filter({ $0 > now }).min() else { handover.wait(); return true }
+        return handover.wait(wallTimeout: .now() + next.timeIntervalSince(now) + 0.05) == .success
     }
 
     // ---- In Deskhand ----

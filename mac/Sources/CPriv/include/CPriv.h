@@ -12,6 +12,7 @@ int dh_cut(int pid);
 /// The app a helper process works for (WebKit's network process -> the app showing the page).
 int dh_responsible(int pid);
 /// Calls back with a description of every new network connection on this Mac.
+void dh_ask_again(bool on);
 bool dh_watch_connections(dispatch_queue_t queue, void (^found)(CFDictionaryRef info));
 
 typedef struct { int channels; int policies; int inet; } dh_fds;

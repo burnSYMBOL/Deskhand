@@ -77,7 +77,7 @@ final class Pointer {
             Self.put(s, want); set[id] = want
         }
         let names = all.map(Self.name)
-        DispatchQueue.main.async { if names != self.mice { self.mice = names; Live.shared.objectWillChange.send() } }
+        DispatchQueue.main.async { if names != self.mice { self.mice = names; Side.shared.tell() } }
     }
     private static func put(_ s: IOHIDServiceClient, _ steps: Double) {
         write(s, "HIDPointerResolution", steps)

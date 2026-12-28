@@ -96,7 +96,7 @@ final class TextBar {
     }
     private func wake(_ a: NSRunningApplication) {
         let pid = a.processIdentifier
-        guard pid != ProcessInfo.processInfo.processIdentifier else { return }
+        guard !Self.own(a) else { return }
         queue.async { AX(pid: pid).set("AXManualAccessibility", kCFBooleanTrue) }
     }
 
@@ -117,11 +117,13 @@ final class TextBar {
         }
     }
     private var wantsKeys = false
+    /// Deskhand's own window, which runs as a second program.
+    private static func own(_ a: NSRunningApplication) -> Bool { a.processIdentifier == getpid() || a.bundleIdentifier != nil && a.bundleIdentifier == Bundle.main.bundleIdentifier }
 
     private func look(at p: CGPoint?, after: Double) {
         ticket += 1
         let mine = ticket
-        guard let app = NSWorkspace.shared.frontmostApplication, app.processIdentifier != ProcessInfo.processInfo.processIdentifier,
+        guard let app = NSWorkspace.shared.frontmostApplication, !Self.own(app),
               !Store.shared.now.barSkips.contains(where: { $0.matches(id: app.bundleIdentifier, path: app.bundleURL?.path) }) else { return }
         let pid = app.processIdentifier, point = p ?? NSScreen.flip(NSEvent.mouseLocation), beam = Self.onText
         queue.asyncAfter(deadline: .now() + after) {

@@ -108,6 +108,7 @@ struct Prefs: Codable, Equatable {
     var netNames = true // look up names for addresses in the list of connections
     var netStays = true // keep blocking while Deskhand is closed
     var blocked: [AppRef] = []
+    var passes: [Pass] = [] // blocked apps that may go online for a while
     // General
     var accent = Accent.first
     var menuIcon = true
@@ -162,6 +163,7 @@ final class Store: ObservableObject {
     }
 
     private func save() {
+        if Role.window { return } // the main program keeps the settings
         if let d = try? JSONEncoder().encode(p) { Self.defaults.set(d, forKey: key) }
     }
 }

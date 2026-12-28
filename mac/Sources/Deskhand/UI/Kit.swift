@@ -127,7 +127,7 @@ struct Notices: View {
 
 enum Trust {
     static func ask() {
-        AX.askForTrust()
+        if Role.window { WindowSide.shared.send(.trust) } else { AX.askForTrust() }
         if let u = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") { NSWorkspace.shared.open(u) }
     }
 }
@@ -208,7 +208,7 @@ struct AddApp: View {
     }
     static func small(_ i: NSImage) -> NSImage { let n = i.copy() as! NSImage; n.size = NSSize(width: 16, height: 16); return n }
     static func running() -> [AppRef] {
-        NSWorkspace.shared.runningApplications.filter { $0.activationPolicy == .regular && $0 != .current }.compactMap(AppRef.init(running:))
+        NSWorkspace.shared.runningApplications.filter { $0.activationPolicy == .regular && $0 != .current && $0.bundleIdentifier != Bundle.main.bundleIdentifier }.compactMap(AppRef.init(running:))
             .sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
     }
     static func choose(_ add: (AppRef) -> Void) {

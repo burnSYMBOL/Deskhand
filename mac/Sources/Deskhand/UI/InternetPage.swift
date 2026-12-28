@@ -5,16 +5,16 @@ struct InternetPage: View {
     @ObservedObject var traffic = Traffic.shared
     @State private var find = ""
     @State private var tick = 0
+    @State private var choosing: AppRef?
+    @ObservedObject private var side = WindowSide.shared
     @AppStorage("netList", store: Store.defaults) private var asList = false
     private let timer = Timer.publish(every: 1, on: .main, in: .common).autoconnect()
 
-    private func isBlocked(_ a: AppRef) -> Bool { store.p.blocked.contains { $0.id == a.id } }
-    private func flip(_ a: AppRef) {
-        if isBlocked(a) { store.p.blocked.removeAll { $0.id == a.id } } else { store.p.blocked.append(a) }
-    }
+    private func isBlocked(_ a: AppRef) -> Bool { store.p.isCut(a) }
+    private func flip(_ a: AppRef) { if isBlocked(a) { store.p.free(a) } else { store.p.block(a) } }
     /// Apps on the map: every blocked one first, then the ones moving the most data.
     private var onMap: [AppRef] {
-        let busy = traffic.apps.values.filter { !isBlocked($0.ref) }.sorted { $0.total > $1.total }.map(\.ref)
+        let busy = traffic.apps.values.filter { t in !store.p.blocked.contains { $0.id == t.ref.id } }.sorted { $0.total > $1.total }.map(\.ref)
         return Array((store.p.blocked + busy).prefix(20)).sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
     }
     private var listed: [AppRef] {
@@ -28,9 +28,9 @@ struct InternetPage: View {
             PageHead(page: .internet)
             if !store.p.netOn { Notice(symbol: "network", text: "Blocking is off. Every app can use the internet.") }
             Picker("Show", selection: $asList) { Text("Map").tag(false); Text("Connections").tag(true) }.pickerStyle(.segmented).labelsHidden().fixedSize()
-            if asList { LinkTable(links: traffic.links, flip: flip) } else { HStack(spacing: 14) {
+            if asList { LinkTable(links: traffic.links, flip: flip, custom: { choosing = $0 }) } else { HStack(spacing: 14) {
                 VStack(spacing: 0) {
-                    NetMap(apps: onMap, traffic: traffic.apps, blocked: store.p.netOn ? Set(store.p.blocked.map(\.id)) : [], history: traffic.history, flip: flip)
+                    NetMap(apps: onMap, traffic: traffic.apps, blocked: store.p.netOn ? Set(store.p.cut().map(\.id)) : [], history: traffic.history, flip: flip, custom: { choosing = $0 })
                     Speed(history: traffic.history).frame(height: 62)
                 }
                 .background(Color.scene).clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
@@ -40,6 +40,7 @@ struct InternetPage: View {
         .padding(.horizontal, 24).padding(.top, 34).padding(.bottom, 20)
         .onAppear { if !Shots.on { traffic.start() } }.onDisappear { traffic.stop() }
         .onReceive(timer) { _ in tick += 1 }
+        .sheet(item: $choosing) { PassEditor(app: $0) }
     }
 
     private var list: some View {
@@ -52,15 +53,20 @@ struct InternetPage: View {
             ScrollView {
                 LazyVStack(spacing: 0) {
                     ForEach(listed) { a in
-                        let off = isBlocked(a), t = traffic.apps[a.id]
+                        let off = isBlocked(a), t = traffic.apps[a.id], pass = store.p.pass(a.id)
                         HStack(spacing: 10) {
                             Image(nsImage: a.icon).resizable().frame(width: 26, height: 26).saturation(off ? 0.1 : 1)
                             VStack(alignment: .leading, spacing: 1) {
                                 Text(a.name).font(.system(size: 12.5, weight: .medium)).lineLimit(1)
                                 if off { Text(stops(a)).font(.system(size: 11)).foregroundStyle(Color.stop) }
+                                else if let pass { Text(pass.text(used: side.facts.used[pass.id] ?? 0)).font(.system(size: 11)).monospacedDigit().foregroundStyle(Color.warn).lineLimit(1) }
                                 else if let t, t.down + t.up > 1 { Text("↓ \(Traffic.rate(t.down))  ↑ \(Traffic.rate(t.up))").font(.system(size: 11)).monospacedDigit().foregroundStyle(.secondary).lineLimit(1) }
                             }
                             Spacer(minLength: 4)
+                            if off || pass != nil {
+                                Menu { PassItems(app: a) { choosing = $0 } } label: { Image(systemName: "clock").font(.system(size: 13)).foregroundStyle(pass != nil ? Color.warn : .secondary) }
+                                    .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize().help("Let \(a.name) online for a while").accessibilityLabel("Let \(a.name) online for a while")
+                            }
                             Toggle("\(a.name) may use the internet", isOn: Binding(get: { !off }, set: { _ in flip(a) })).labelsHidden().toggleStyle(.switch).tint(.brand).controlSize(.mini)
                         }
                         .padding(.horizontal, 12).frame(height: 44)
@@ -70,10 +76,10 @@ struct InternetPage: View {
             Color.line.frame(height: 1)
             HStack {
                 Menu {
-                    Button("Choose from Applications…") { AddApp.choose { a in if !isBlocked(a) { store.p.blocked.append(a) } } }
-                    let extra = Imports.blocked.filter { !isBlocked($0) }
+                    Button("Choose from Applications…") { AddApp.choose { store.p.block($0) } }
+                    let extra = Imports.blocked.filter { x in !store.p.blocked.contains { $0.id == x.id } }
                     if !extra.isEmpty { Button("Bring over \(extra.count) from Radio Silence") { Imports.add(extra, to: &store.p.blocked) } }
-                    if !store.p.blocked.isEmpty { Divider(); Button("Let everything back on") { store.p.blocked = [] } }
+                    if !store.p.blocked.isEmpty { Divider(); Button("Let everything back on") { store.p.blocked = []; store.p.passes = [] } }
                 } label: { Label("Block an app", systemImage: "plus") }.menuStyle(.button).fixedSize()
                 Spacer()
             }.padding(10)
@@ -93,6 +99,7 @@ struct NetMap: View {
     let blocked: Set<String>
     let history: [(down: Double, up: Double)]
     let flip: (AppRef) -> Void
+    let custom: (AppRef) -> Void
     @State private var over: String?
     @Environment(\.accessibilityReduceMotion) private var calm
 
@@ -172,7 +179,9 @@ struct NetMap: View {
             VStack(spacing: 3) {
                 Image(nsImage: a.icon).resizable().frame(width: 42, height: 42).saturation(off ? 0 : 1).opacity(off ? 0.6 : 1)
                     .overlay(alignment: .bottomTrailing) {
-                        if off || over == a.id {
+                        if !off, over != a.id, paint.p.pass(a.id) != nil {
+                            Image(systemName: "clock.fill").font(.system(size: 10, weight: .bold)).foregroundStyle(.white).frame(width: 20, height: 20).background(Color(hex: 0xA86400), in: Circle())
+                        } else if off || over == a.id {
                             Image(systemName: off ? (over == a.id ? "wifi" : "wifi.slash") : "wifi.slash").font(.system(size: 9, weight: .bold)).foregroundStyle(.white)
                                 .frame(width: 20, height: 20).background(off && over == a.id ? Color.brandDeep : Color(hex: 0xD9432F), in: Circle())
                         }
@@ -184,6 +193,7 @@ struct NetMap: View {
             .frame(width: 88).padding(.vertical, 3)
             .contentShape(Rectangle())
         }
+        .contextMenu { if paint.p.blocked.contains(where: { $0.id == a.id }) { PassItems(app: a, custom: custom) } else { Button("Cut off \(a.name)") { flip(a) } } }
         .buttonStyle(.plain).onHover { over = $0 ? a.id : (over == a.id ? nil : over) }
         .accessibilityLabel(off ? "\(a.name), blocked. Let back on" : "\(a.name). Cut off")
     }

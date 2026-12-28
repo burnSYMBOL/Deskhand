@@ -258,7 +258,7 @@ struct WindowsPage: View {
                 Switch("Drag windows to screen edges", live.appleTiling ? nil : "Sides, corners, top to fill, bottom for thirds", $store.p.dragOn)
                 if live.appleTiling, store.p.dragOn {
                     Notice(symbol: "info.circle", text: "macOS already snaps at the edges, so Deskhand leaves that to it.", tint: .brand, button: "Use Deskhand's instead") {
-                        AppleTiling.set(false); EdgeDrag.shared.recheck(); live.refresh()
+                        AppleTiling.set(false); live.refresh()
                     }.padding(.horizontal, 12).padding(.bottom, 12)
                 }
                 Rule()
@@ -320,6 +320,7 @@ struct WheelScene: View {
 struct MousePage: View {
     @ObservedObject var store = Store.shared
     @ObservedObject var live = Live.shared
+    @ObservedObject var side = WindowSide.shared
     var body: some View {
         FeaturePage(page: .mouse) {
             ZStack { Color.scene; WheelScene().scaleEffect(1.25) }.frame(height: 170).clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
@@ -333,7 +334,7 @@ struct MousePage: View {
                 Rule()
                 Switch("Smooth scrolling", "The page glides instead of jumping with each step of the wheel", $store.p.smoothOn)
             }
-            Text(Pointer.shared.mice.isEmpty ? "No mouse is connected. These settings start working as soon as you connect one." : "Connected: \(Pointer.shared.mice.joined(separator: ", ")).").font(.system(size: 12.5)).foregroundStyle(.secondary)
+            Text(side.facts.mice.isEmpty ? "No mouse is connected. These settings start working as soon as you connect one." : "Connected: \(side.facts.mice.joined(separator: ", ")).").font(.system(size: 12.5)).foregroundStyle(.secondary)
         }
     }
 }
@@ -376,7 +377,7 @@ struct MissionPage: View {
 
 struct QuitPage: View {
     @ObservedObject var store = Store.shared
-    @ObservedObject var live = Live.shared
+    @ObservedObject var side = WindowSide.shared
     var body: some View {
         FeaturePage(page: .quit) {
             Picker("Which apps", selection: $store.p.quitOnlyListed) { Text("All apps except these").tag(false); Text("Only these apps").tag(true) }
@@ -389,9 +390,9 @@ struct QuitPage: View {
                 if !extra.isEmpty { Notice(symbol: "tray.and.arrow.down", text: "Swift Quit has \(extra.count) more apps on its list.", tint: .brand, button: "Add them") { Imports.add(extra, to: &store.p.quitNever) } }
             }
             Text("Unity Hub and every Unity editor are added for you, including new versions. Finder never quits. Apps still ask about unsaved work.").font(.system(size: 12.5)).foregroundStyle(.secondary)
-            if !QuitOnClose.shared.recent.isEmpty {
+            if !side.facts.recent.isEmpty {
                 SectionTitle("Just quit")
-                Card { ForEach(Array(QuitOnClose.shared.recent.enumerated()), id: \.offset) { i, r in
+                Card { ForEach(Array(side.facts.recent.enumerated()), id: \.offset) { i, r in
                     if i > 0 { Rule() }
                     Row(title: r.name) { Text(r.at, style: .time).font(.system(size: 12)).foregroundStyle(.secondary) }
                 } }
@@ -403,6 +404,7 @@ struct QuitPage: View {
 struct GeneralPage: View {
     @ObservedObject var store = Store.shared
     @ObservedObject var live = Live.shared
+    @State private var before: (Prefs, Bool)?
     var body: some View {
         FeaturePage(page: .general) {
             Card {
@@ -413,6 +415,13 @@ struct GeneralPage: View {
             Card { Row(title: "Accent color", note: "Also colors the bar next to selected text") { AccentPicker() } }
             Card {
                 Switch("Keep blocking apps when Deskhand is closed", Guard.settled ? "Also after a restart. macOS lists it under Login Items as Deskhand" : "Move Deskhand to your Applications folder first", $store.p.netStays)
+            }
+            Card {
+                Row(title: "Your settings", note: "Lists, shortcuts, buttons and everything else, in one file") {
+                    Button("Save…") { Backup.save() }
+                    Button("Restore…") { if let b = Backup.restore() { before = b } }
+                }
+                if let b = before { Notice(symbol: "checkmark.circle", text: "Your settings were restored.", tint: .brand, button: "Undo") { Backup.put(b.0, b.1); before = nil }.padding(.horizontal, 12).padding(.bottom, 12) }
             }
             Card {
                 Row(title: "Accessibility permission", note: "Needed for windows, the text bar, Mission Control and quit on close") {

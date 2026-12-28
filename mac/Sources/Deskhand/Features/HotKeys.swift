@@ -89,7 +89,8 @@ final class HotKeys: ObservableObject {
     /// Shortcuts macOS would not hand over, because something else has them.
     @Published private(set) var taken: [Spot] = []
     /// Off while new keys are being chosen, so pressing them doesn't move a window.
-    var paused = false { didSet { if paused != oldValue { update() } } }
+    var paused = false { didSet { if paused != oldValue { if Role.window { WindowSide.shared.send(.paused(paused)) } else { update() } } } }
+    func heardTaken(_ t: [Spot]) { if t != taken { taken = t } }
 
     private var watcher: Any?
     func update() {
@@ -98,7 +99,7 @@ final class HotKeys: ObservableObject {
         away = Self.inSkipped
         refs.forEach { UnregisterEventHotKey($0) }
         refs = []; var no: [Spot] = []
-        defer { if taken != no { taken = no } }
+        defer { if taken != no { taken = no; Side.shared.tell() } }
         let p = Store.shared.now
         guard p.snapOn, p.hotkeysOn, AX.trusted, !paused, !away else { return }
         if !installed {

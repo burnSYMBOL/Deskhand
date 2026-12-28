@@ -143,7 +143,7 @@ sealed class LinkList : DockPanel
             if (!_have.TryGetValue(l.Id, out var r)) _have[l.Id] = r = Make(l);
             if (r.Was == null || r.Was.Where != l.Where) { r.Where.Text = l.Where; ToolTip.SetTip(r.Where, l.State == LinkState.Waiting ? $"Waiting on {l.Local}" : $"{l.Address}, from {l.Local}"); }
             if (r.Was?.State != l.State) { r.State.Text = l.State.ToString(); r.Dot.Background = Tint(l.State); r.Dim.Opacity = r.Where.Opacity = l.State == LinkState.Closed ? .5 : 1; }
-            bool off = Prefs.Now.Blocked.Any(b => b.Same(l.App));
+            bool off = Prefs.Now.IsCut(l.App);
             if (r.Off != off) { r.Off = off; r.Cut.Content = Ui.T(off ? "Let back on" : "Cut off", 12, FontWeight.Medium, Ui.B(off ? Ui.Brand : Ui.Stop)); AutomationProperties.SetName(r.Cut, (off ? "Connection: let back on " : "Connection: cut off ") + l.App.Name); }
             r.Was = l;
         }

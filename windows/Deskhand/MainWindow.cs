@@ -32,6 +32,8 @@ public sealed class MainWindow : Window
         Deactivated += (_, _) => { if (_rec != null) { StopRecording(); Refresh(); } }; Closed += (_, _) => { StopRecording(); Input.TakenChanged -= KeysMoved; }; Input.TakenChanged += KeysMoved;
         Refresh();
     }
+    /// <summary>News from the main program.</summary>
+    internal void Heard(Facts f) { if (f.Trouble != null) _netTrouble = f.Trouble; if (_page != "Internet" || _netBusy) return; if (f.Trouble != null) Refresh(); else FillNet(); }
     void KeysMoved() => Dispatcher.UIThread.Post(() => { if (_page == "Windows" && _rec == null) Refresh(); });
     public void Go(string page) { StopRecording(); _recTrouble = null; _swap = null; _page = page; _scroll = 0; Refresh(); }
 
@@ -211,19 +213,19 @@ public sealed class MainWindow : Window
     }
 
     // ---- Internet ----
-    static bool Off(AppRef a) => Prefs.Now.Blocked.Any(b => b.Same(a));
-    void Flip(AppRef a) { bool off = Off(a); _ = ApplyNet(p => { if (off) p.Blocked.RemoveAll(b => b.Same(a)); else p.Blocked.Add(a); }); }
+    static bool Off(AppRef a) => Prefs.Now.IsCut(a);
+    void Flip(AppRef a) { bool off = Off(a); _ = ApplyNet(p => { if (off) p.Free(a); else p.Block(a); }); }
     /// <summary>Changes the list, then the firewall. If Windows says no, the list goes back, so the page never claims a block that isn't there.</summary>
     async Task ApplyNet(Action<Prefs>? change)
     {
         if (_netBusy) return;
-        _netBusy = true; var before = Prefs.Now.Blocked.ToList(); bool on = Prefs.Now.NetOn;
+        _netBusy = true; var (before, passes) = (Prefs.Now.Blocked.ToList(), Prefs.Now.Passes); bool on = Prefs.Now.NetOn;
         if (change != null) Set(change);
         _netTrouble = null; FillNet();
         if (OperatingSystem.IsWindows())
         {
             _netTrouble = await Task.Run(Net.Apply);
-            if (_netTrouble != null) Set(p => { p.Blocked = before; if (change == null) p.NetOn = !on; });
+            if (_netTrouble != null) Set(p => { p.Blocked = before; p.Passes = passes; if (change == null) p.NetOn = !on; });
             else _stale = false;
         }
         _netBusy = false; if (_page is "Internet" or "Overview") Refresh();
@@ -272,30 +274,97 @@ public sealed class MainWindow : Window
         _links?.Fill();
         if (_map == null || _netList == null) return;
         var P = Prefs.Now; var seen = Traffic.Apps;
-        var map = P.Blocked.Concat(seen.Values.Where(e => !Off(e.App)).OrderByDescending(e => e.Total).Select(e => e.App)).Take(18).OrderBy(a => a.Name, StringComparer.CurrentCultureIgnoreCase);
+        var map = P.Blocked.Concat(seen.Values.Where(e => !P.Blocked.Any(b => b.Same(e.App))).OrderByDescending(e => e.Total).Select(e => e.App)).Take(18).OrderBy(a => a.Name, StringComparer.CurrentCultureIgnoreCase);
         _map.Set(map.Select(a => (a, P.NetOn && Off(a), seen.TryGetValue(a.Id, out var e) ? e.Links : 0)).ToList());
         (double Down, double Up) last; lock (Traffic.History) last = Traffic.History[^1];
         _downText!.Text = $"↓ {Traffic.Rate(last.Down)} down"; _upText!.Text = $"↑ {Traffic.Rate(last.Up)} up"; _speed!.InvalidateVisual();
         if (Environment.TickCount64 - _ranAt > 5000) { _ranAt = Environment.TickCount64; _running = Traffic.Running(); }
         var apps = P.Blocked.Concat(seen.Values.Select(e => e.App)).Concat(_running).DistinctBy(a => a.Id).Where(a => a.Name.Contains(_find.Trim(), StringComparison.CurrentCultureIgnoreCase)).OrderBy(a => a.Name, StringComparer.CurrentCultureIgnoreCase).ToList();
-        string N(AppRef a) => Off(a) ? "Blocked" : seen.TryGetValue(a.Id, out var e) && e.Links > 0 ? e.Links == 1 ? "1 connection" : e.Links + " connections" : "";
+        string N(AppRef a) => Off(a) ? "Blocked" : P.PassOf(a) is { } ps ? ps.Text(WindowSide.Facts.Used.GetValueOrDefault(ps.Id)) : seen.TryGetValue(a.Id, out var e) && e.Links > 0 ? e.Links == 1 ? "1 connection" : e.Links + " connections" : "";
         var key = string.Join("|", apps.Select(a => a.Id + N(a))) + _netBusy + Ui.Dark;
         if (key == _shown && _netList.Children.Count > 0) return; // nothing changed: don't pull the list out from under the cursor
         _shown = key; _netList.Children.Clear();
         foreach (var a in apps)
         {
-            bool off = Off(a); var n = N(a); var name = Ui.T(a.Name, 12.5, FontWeight.Medium); name.TextTrimming = TextTrimming.CharacterEllipsis; var words = Ui.Col(1, name); if (n != "") words.Children.Add(Ui.T(n, 11, c: Ui.B(off ? Ui.Stop : Ui.Soft)));
+            bool off = Off(a); var n = N(a); var name = Ui.T(a.Name, 12.5, FontWeight.Medium); name.TextTrimming = TextTrimming.CharacterEllipsis; var words = Ui.Col(1, name); if (n != "") words.Children.Add(Ui.T(n, 11, c: Ui.B(off ? Ui.Stop : P.PassOf(a) != null ? Ui.Warn : Ui.Soft)));
             var l = new Grid { ColumnDefinitions = new("Auto,*") }; l.Children.Add(Ui.AppIcon(a.Path, 26)); words.Margin = new(10, 0, 0, 0); words.VerticalAlignment = VerticalAlignment.Center; Grid.SetColumn(words, 1); l.Children.Add(words);
             var s = Ui.Switch(a.Name + " may use the internet", !off, _ => Flip(a), .85); s.IsEnabled = !_netBusy;
-            _netList.Children.Add(new Border { Height = 44, Padding = new(12, 0), Child = Ui.Split(l, s, 8) });
+            _netList.Children.Add(new Border { Height = 44, Padding = new(12, 0), Child = Ui.Split(l, Clock(a) is { } clock ? Ui.Row(4, clock, s) : s, 8) });
         }
+    }
+
+    /// <summary>The menu with ways to let a blocked app online for a while. Null for an app that isn't blocked.</summary>
+    Button? Clock(AppRef a)
+    {
+        var pass = Prefs.Now.PassOf(a); if (!Off(a) && pass == null) return null;
+        Button b = null!;
+        b = Ui.Plain(Ui.Icon("clock", 15, Ui.B(pass != null ? Ui.Warn : Ui.Soft), 2), $"Let {a.Name} online for a while", () =>
+        {
+            var m = new MenuFlyout(); void Add(string t, Action go) { var i = new MenuItem { Header = t }; i.Click += (_, _) => go(); m.Items.Add(i); }
+            void Give(Pass.Kind k, int n) => _ = ApplyNet(p => p.Let(Pass.Make(a.Id, k, n)));
+            if (pass != null) { Add("Block again now", () => _ = ApplyNet(p => p.Block(a))); m.Items.Add(new Separator()); }
+            Add("Online for 15 minutes", () => Give(Pass.Kind.Minutes, 15)); Add("Online for 1 hour", () => Give(Pass.Kind.Minutes, 60)); Add("Online the next time it's open", () => Give(Pass.Kind.Opens, 1)); Add("Online for 10 connections", () => Give(Pass.Kind.Connections, 10));
+            Add("Choose how much…", () => HowMuch(a)); m.Items.Add(new Separator()); Add("Always let it online", () => _ = ApplyNet(p => p.Free(a))); m.ShowAt(b);
+        });
+        b.Width = b.Height = 28; b.IsEnabled = !_netBusy; ToolTip.SetTip(b, "Let it online for a while"); return b;
+    }
+    internal Window HowMuch(AppRef a, Pass.Kind kind = Pass.Kind.Minutes)
+    {
+        var w = new Window { Title = "Let " + a.Name + " online", Width = 420, SizeToContent = SizeToContent.Height, CanResize = false, WindowStartupLocation = WindowStartupLocation.CenterOwner, Background = Ui.B(Ui.Page), Icon = Icon, ShowInTaskbar = false };
+        var number = new NumericUpDown { Minimum = 1, Maximum = 9999, Increment = 1, FormatString = "0", Width = 150, Value = 30 }; AutomationProperties.SetName(number, "How many"); var note = Ui.Note(""); note.TextWrapping = TextWrapping.Wrap; note.MinHeight = 50;
+        void Pick(int n)
+        {
+            kind = (Pass.Kind)n; number.Value = kind switch { Pass.Kind.Minutes => 30, Pass.Kind.Opens => 3, _ => 25 };
+            note.Text = kind switch { Pass.Kind.Minutes => "Blocked again when the time is up, or when you close Deskhand.", Pass.Kind.Opens => "Counts each time you open the app. If it's open now, that's the first. Blocked again when it closes after the last one.", _ => "One page or download can use several, and very short ones may be missed. The first one over the limit ends them all." };
+        }
+        Pick((int)kind);
+        var go = Ui.Push("Let it online", () => { int n = (int)(number.Value ?? 1); w.Close(); _ = ApplyNet(p => p.Let(Pass.Make(a.Id, kind, n))); }, true); go.IsDefault = true; var cancel = Ui.Push("Cancel", w.Close); cancel.IsCancel = true;
+        w.Content = new Border { Padding = new(22), Child = Ui.Col(16, Ui.Row(11, Ui.AppIcon(a.Path, 30), Ui.T($"Let {a.Name} online for", 15, FontWeight.SemiBold)), Ui.Row(10, number, Ui.Pick("What to count", ["minutes", "opens", "connections"], (int)kind, Pick)), note, Ui.Split(new Panel(), Ui.Row(8, cancel, go))) };
+        if (Program.Headless) w.Show(); else w.ShowDialog(this);
+        return w;
+    }
+
+    // ---- One file with every setting ----
+    (Prefs Settings, bool Login)? _before; string? _fileTrouble;
+    async Task SaveFile()
+    {
+        try { if (await StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions { SuggestedFileName = "Deskhand settings.json", DefaultExtension = "json" }) is { } f) { await using var s = await f.OpenWriteAsync(); s.SetLength(0); await using var t = new StreamWriter(s); await t.WriteAsync(Backup.Write(Prefs.Now, StartUp.On)); } _fileTrouble = null; }
+        catch (Exception e) { _fileTrouble = "The settings could not be saved: " + e.Message; }
+        Refresh();
+    }
+    async Task RestoreFile()
+    {
+        try
+        {
+            if ((await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions { FileTypeFilter = [new("Deskhand settings") { Patterns = ["*.json"] }] })).FirstOrDefault() is not { } f) return;
+            string text; await using (var s = await f.OpenReadAsync()) { if (s.Length > 5_000_000) { _fileTrouble = "That file doesn't hold Deskhand settings."; Refresh(); return; } using var r = new StreamReader(s); text = await r.ReadToEndAsync(); }
+            await Restore(text);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { _fileTrouble = "The file could not be read: " + e.Message; Refresh(); }
+    }
+    internal async Task Restore(string text)
+    {
+        var (p, login, no) = Backup.Read(text); _fileTrouble = no;
+        if (p != null) { _before = (Prefs.Parse(Prefs.Now.Text()), StartUp.On); await Put(p, login); }
+        Refresh();
+    }
+    async Task Put(Prefs p, bool login)
+    {
+        var (blocked, on) = (Prefs.Now.Blocked, Prefs.Now.NetOn);
+        Prefs.Take(p); if (login != StartUp.On) StartUp.Set(login);
+        if (OperatingSystem.IsWindows()) { _netBusy = true; var no = await Task.Run(Net.Apply); _netBusy = false; if (no != null) { _fileTrouble = "Everything was restored except which apps are blocked. " + no; Set(x => { x.Blocked = blocked; x.NetOn = on; }); } }
     }
 
     Control GeneralPage()
     {
-        var P = Prefs.Now; var quit = Ui.Push("Quit Deskhand", () => (Application.Current?.ApplicationLifetime as Avalonia.Controls.ApplicationLifetimes.IClassicDesktopStyleApplicationLifetime)?.Shutdown());
+        var P = Prefs.Now; var quit = Ui.Push("Quit Deskhand", App.Quit);
+        var file = Ui.Col(0, Ui.Line2("Your settings", "Lists, shortcuts, buttons and everything else, in one file", Ui.Row(8, Ui.Push("Save…", () => _ = SaveFile()), Ui.Push("Restore…", () => _ = RestoreFile()))));
+        if (_fileTrouble != null) file.Children.Add(In(Ui.Notice("alert", _fileTrouble, Ui.Warn)));
+        if (_before is { } b) file.Children.Add(In(Ui.Notice("info", "Your settings were restored.", Ui.Brand, "Undo", async () => { _before = null; _fileTrouble = null; await Put(b.Settings, b.Login); Refresh(); })));
+        static Control In(Control c) { c.Margin = new(12, 0, 12, 12); return c; }
         return Ui.Col(16, Head("General", null), Ui.CardOf(Ui.Option("Open when I sign in", null, StartUp.On, StartUp.Set), Ui.Option("Show an icon by the clock", P.Tray ? null : "Open Deskhand again to see this window", P.Tray, v => Set(p => p.Tray = v, true))),
             Ui.CardOf(Ui.Line2("Accent color", "Also colors the bar next to selected text", AccentPicker())),
+            Ui.CardOf(file),
             Ui.Split(Ui.Note("Deskhand " + Program.Version), quit));
     }
     Control AccentPicker()

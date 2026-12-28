@@ -37,7 +37,7 @@ static class TextBar
         {
             bool beam = OnText(); // looked at right away, before the cursor moves on
             var f = Win.GetForegroundWindow(); var pid = Win.Pid(f);
-            if (pid == Environment.ProcessId || Prefs.Lists(Prefs.Now.BarSkips, Win.PathOf(pid))) return;
+            if (pid == Environment.ProcessId || pid == Side.Pid || Prefs.Lists(Prefs.Now.BarSkips, Win.PathOf(pid))) return;
             var kind = Win.Class(f);
             if (Settle(last => Reader.Read(x, y, beam && last, kind), () => mine != _ticket, Thread.Sleep) is not { } s || mine != _ticket) return;
             bool paste = Clip.HasSomething;

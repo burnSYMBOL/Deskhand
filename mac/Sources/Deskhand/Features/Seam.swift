@@ -15,6 +15,23 @@ struct Seam {
         look(p, windows, gap, upright: true) ?? look(p, windows, gap, upright: false)
     }
 
+    /// Whether there is any line at all that a cursor could find.
+    static func any(in list: [(win: Win, covers: Bool)], gap: CGFloat) -> Bool {
+        for (i, a) in list.enumerated() where !a.covers {
+            for (j, b) in list.enumerated() where i != j && !b.covers {
+                for upright in [true, false] {
+                    let l = upright ? a.win.frame : turn(a.win.frame), r = upright ? b.win.frame : turn(b.win.frame)
+                    guard (-2...(gap + 6)).contains(r.minX - l.maxX), abs(l.minY - r.minY) <= 4 || abs(l.maxY - r.maxY) <= 4 else { continue }
+                    let x = (l.maxX + r.minX) / 2, low = max(l.minY, r.minY) + 15, high = min(l.maxY, r.maxY) - 15
+                    guard high > low else { continue }
+                    // Part of the line may lie under another window.
+                    for y in Array(stride(from: low, to: high, by: 24)) + [high] where look(upright ? CGPoint(x: x, y: y) : CGPoint(x: y, y: x), list, gap, upright: upright) != nil { return true }
+                }
+            }
+        }
+        return false
+    }
+
     private static func turn(_ r: CGRect) -> CGRect { CGRect(x: r.minY, y: r.minX, width: r.height, height: r.width) }
 
     private static func look(_ p0: CGPoint, _ list: [(win: Win, covers: Bool)], _ gap: CGFloat, upright: Bool) -> Seam? {
@@ -127,7 +144,27 @@ final class SeamDrag {
     }
     private func list(_ t: Double) { known = Self.windows(); taken = t; lists += 1 }
     /// Windows may have moved: a click, another app in front, another desktop.
-    func changed() { lock.lock(); change = ProcessInfo.processInfo.systemUptime; lock.unlock() }
+    /// Once things have settled it looks whether any windows are side by side. Only then does the cursor matter.
+    func changed() {
+        lock.lock(); change = ProcessInfo.processInfo.systemUptime; let first = !asked; asked = true; lock.unlock()
+        if first { watch.asyncAfter(deadline: .now() + 0.7) { self.settle() } }
+    }
+    private var asked = false, again = false // `again` only on `watch`
+    private func settle() {
+        let t = ProcessInfo.processInfo.systemUptime
+        lock.lock(); let since = t - change; if since >= 0.65 { asked = false }; lock.unlock()
+        if since < 0.65 { watch.asyncAfter(deadline: .now() + 0.7 - since) { self.settle() }; return } // still busy
+        check(t)
+        guard !again else { return }
+        again = true; watch.asyncAfter(deadline: .now() + 1.6) { self.again = false; self.check(ProcessInfo.processInfo.systemUptime) } // some windows take their time
+    }
+    private func check(_ t: Double) {
+        let p = Store.shared.now
+        guard p.snapOn, p.seamOn, AX.trusted else { Taps.shared.follow(.neighbors, false); return }
+        list(t)
+        let any = Seam.any(in: known, gap: p.gap); Taps.shared.follow(.neighbors, any)
+        if !any { lock.lock(); let was = hovering, dragging = seam != nil; hovering = false; lock.unlock(); if was, !dragging { DispatchQueue.main.async { SeamLine.shared.hide() } } }
+    }
     func stop() { DispatchQueue.main.async { SeamLine.shared.hide() } }
 
     // MARK: On the snapping queue

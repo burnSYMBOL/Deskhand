@@ -13,6 +13,23 @@ public sealed record Seam(bool Upright, List<Seam.Win> First, List<Seam.Win> Sec
 
     /// <summary><paramref name="list"/> comes front to back.</summary>
     public static Seam? Find(int x, int y, List<Win> list, double gap, double scale = 1) => Look(x, y, list, gap, scale, true) ?? Look(y, x, list, gap, scale, false);
+    /// <summary>Whether there is any line at all that a cursor could find.</summary>
+    public static bool Any(List<Win> list, double gap, double k = 1)
+    {
+        int wide = (int)Math.Ceiling(gap + 6 * k), slack = (int)(4 * k), corner = (int)(15 * k);
+        for (int i = 0; i < list.Count; i++) for (int j = 0; j < list.Count; j++)
+        {
+            if (i == j || list[i].Covers || list[j].Covers) continue;
+            foreach (bool upright in new[] { true, false })
+            {
+                Box l = upright ? list[i].Frame : Turn(list[i].Frame), r = upright ? list[j].Frame : Turn(list[j].Frame); int space = r.Left - l.Right;
+                if (space < -2 || space > wide || Math.Abs(l.Top - r.Top) > slack && Math.Abs(l.Bottom - r.Bottom) > slack) continue;
+                int x = (l.Right + r.Left) / 2, low = Math.Max(l.Top, r.Top) + corner, high = Math.Min(l.Bottom, r.Bottom) - corner;
+                for (int y = low; y < high + 24; y += 24) if (high > low && Look(x, Math.Min(y, high), list, gap, k, upright) != null) return true; // part of the line may lie under another window
+            }
+        }
+        return false;
+    }
     static Box Turn(Box b) => new(b.Top, b.Left, b.Bottom, b.Right);
 
     static Seam? Look(int x, int y, List<Win> list, double gap, double k, bool upright)
@@ -73,7 +90,28 @@ static class SeamDrag
         return l;
     }
     /// <summary>Something happened that may have moved a window: a click, another app in front, a window put away.</summary>
-    public static void Changed() => Volatile.Write(ref _change, Environment.TickCount64);
+    /// <remarks>Once things have settled it looks whether any windows are side by side. Only then does the cursor matter.</remarks>
+    public static void Changed() { Volatile.Write(ref _change, Environment.TickCount64); _again = 1; Settle.Change(700, Timeout.Infinite); }
+    static readonly Timer Settle = new(_ => Check()); static volatile bool _any; static volatile int _again;
+    /// <summary>Whether movements of the mouse are looked at now.</summary>
+    internal static bool Following => _any;
+    static void Check()
+    {
+        if (!OperatingSystem.IsWindows()) return;
+        try
+        {
+            bool any = false;
+            if (On)
+            {
+                double k = 1; foreach (var m in Mover.Screens()) { Win.GetDpiForMonitor(m, 0, out var d, out _); k = Math.Max(k, d / 96.0); }
+                any = Seam.Any(Windows(), Prefs.Now.Gap * k, k);
+            }
+            _any = any; bool hide; lock (Gate) { hide = !any && _hover && _seam == null; if (hide) _hover = false; }
+            if (hide) SeamLine.Hide();
+            if (_again-- > 0) Settle.Change(1600, Timeout.Infinite); // some windows take their time
+        }
+        catch (Exception e) { Program.Log("Side by side: " + e.Message); }
+    }
     /// <summary>Whether to ask Windows for every window again, which is slow. Windows also change by themselves, so what is remembered never gets old.</summary>
     internal static bool Stale(long now, long taken, long change) => taken < change + 600 || now - taken > 4000;
     static Seam? Near(Win.Point p)
@@ -108,6 +146,8 @@ static class SeamDrag
     /// <summary>The cursor moved. Never kept from the apps, or the cursor would stand still.</summary>
     public static void Move(Win.Point p)
     {
+        // Windows hands every movement to anyone who listens for clicks, so all that can be done is to be finished with it at once.
+        if (!_any && Volatile.Read(ref _seam) == null) return;
         lock (Gate)
             if (_seam is { } s)
             {

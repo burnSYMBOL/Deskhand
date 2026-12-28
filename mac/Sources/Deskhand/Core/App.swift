@@ -6,7 +6,7 @@ import SwiftUI
 /// Things that change while the app runs but aren't settings.
 final class Live: ObservableObject {
     static let shared = Live()
-    @Published var trusted = AX.trusted
+    @Published var trusted = AX.trusted { didSet { if !Role.window { Side.shared.tell() } } }
     @Published var rivals: [Rival] = []
     @Published var appleTiling = AppleTiling.on
     @Published var natural = Wheel.natural
@@ -27,8 +27,7 @@ final class Live: ObservableObject {
     private(set) var refreshes = 0
     func refresh() {
         refreshes += 1
-        let t = AX.trusted
-        if t != trusted { trusted = t; Engine.apply(); waitForPermission() }
+        if !Role.window { let t = AX.trusted; if t != trusted { trusted = t; Engine.apply(); waitForPermission() } } // the window is told
         let ids = Set(NSWorkspace.shared.runningApplications.compactMap(\.bundleIdentifier))
         let r = Self.known.filter { ids.contains($0.id) }
         if r.map(\.id) != rivals.map(\.id) { rivals = r }
@@ -48,9 +47,9 @@ final class Live: ObservableObject {
     }
     func listen() {
         // Programs starting and ending, also ones without a Dock icon, which the usual notification leaves out.
-        let apps = Watcher { Live.shared.refresh(); MissionControl.shared.checkDock(); SeamDrag.shared.changed() }
+        let apps = Role.window ? Watcher { Live.shared.refresh() } : Watcher { Live.shared.refresh(); MissionControl.shared.checkDock(); SeamDrag.shared.changed(); Passes.shared.apps() }
         NSWorkspace.shared.addObserver(apps, forKeyPath: "runningApplications", options: [], context: nil); tokens.append(apps)
-        let edges = Watcher { Live.shared.refresh(); EdgeDrag.shared.recheck() }
+        let edges = Watcher { Live.shared.refresh(); if !Role.window { EdgeDrag.shared.recheck() } }
         for k in AppleTiling.keys { tiling?.addObserver(edges, forKeyPath: k, options: [], context: nil) }; tokens.append(edges)
         // The permission counts a moment after macOS says it changed.
         for n in ["com.apple.accessibility.api", "SwipeScrollDirectionDidChangeNotification"] {
@@ -59,8 +58,9 @@ final class Live: ObservableObject {
             })
         }
         tokens.append(NotificationCenter.default.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) { _ in Live.shared.refresh() })
+        if Role.window { return }
         let w = NSWorkspace.shared.notificationCenter
-        tokens.append(w.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { _ in Live.shared.refresh(); Pointer.shared.check(); Firewall.shared.lookAround() })
+        tokens.append(w.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { _ in Live.shared.refresh(); Pointer.shared.check(); Passes.shared.update(); Firewall.shared.lookAround() })
         for n in [NSWorkspace.didActivateApplicationNotification, NSWorkspace.activeSpaceDidChangeNotification, NSWorkspace.didHideApplicationNotification, NSWorkspace.didUnhideApplicationNotification] {
             tokens.append(w.addObserver(forName: n, object: nil, queue: .main) { _ in SeamDrag.shared.changed() })
         }
@@ -88,17 +88,19 @@ final class Live: ObservableObject {
 enum Engine {
     static func apply() {
         if AX.trusted { Taps.shared.start() }
-        HotKeys.shared.update(); TextBar.shared.update(); MissionControl.shared.update(); QuitOnClose.shared.update(); Firewall.shared.update(); Pointer.shared.update()
+        HotKeys.shared.update(); TextBar.shared.update(); MissionControl.shared.update(); QuitOnClose.shared.update(); Passes.shared.update(); Firewall.shared.update(); SeamDrag.shared.changed(); Pointer.shared.update()
     }
     static func apply(_ old: Prefs, _ new: Prefs) {
         if old.snapOn != new.snapOn || old.hotkeysOn != new.hotkeysOn || old.keys != new.keys || old.lead != new.lead || old.snapSkips != new.snapSkips { HotKeys.shared.update() }
         if old.pointerSpeed != new.pointerSpeed || old.mouseOn != new.mouseOn { Pointer.shared.update() }
         if !new.mouseOn || !new.smoothOn { Smooth.shared.stop() }
         if !new.snapOn || !new.seamOn { SeamDrag.shared.stop() }
+        if old.snapOn != new.snapOn || old.seamOn != new.seamOn || old.gap != new.gap || old.snapSkips != new.snapSkips { SeamDrag.shared.changed() }
+        if old.passes != new.passes || old.blocked != new.blocked { Passes.shared.update() }
         if old.barOn != new.barOn { TextBar.shared.update() }
         if old.mcOn != new.mcOn { MissionControl.shared.update() }
         if old.quitOn != new.quitOn { QuitOnClose.shared.update() }
-        if old.netOn != new.netOn || old.blocked != new.blocked { Firewall.shared.update() }
+        if old.netOn != new.netOn || old.blocked != new.blocked || old.passes != new.passes { Firewall.shared.update() }
         if old.netOn != new.netOn || old.netStays != new.netStays || old.blocked != new.blocked { Guard.update() }
         if old.menuIcon != new.menuIcon { AppDelegate.shared.updateMenu() }
     }
@@ -122,13 +124,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     private var bag = Set<AnyCancellable>()
 
     func applicationDidFinishLaunching(_ n: Notification) {
+        if Role.window { return } // startWindow() did what is needed
         let me = NSRunningApplication.current
-        if let id = Bundle.main.bundleIdentifier, let other = NSRunningApplication.runningApplications(withBundleIdentifier: id).first(where: { $0 != me }) {
+        if let id = Bundle.main.bundleIdentifier, let other = NSRunningApplication.runningApplications(withBundleIdentifier: id).first(where: { $0 != me && $0.activationPolicy != .regular }) { // a window left behind ends by itself
             if let u = other.bundleURL { NSWorkspace.shared.open(u) } // brings its window up
             exit(0)
         }
         addUnity()
-        Store.shared.changed.sink { Engine.apply($0, Store.shared.p) }.store(in: &bag)
+        Store.shared.changed.sink { Side.shared.changed(); Engine.apply($0, Store.shared.p) }.store(in: &bag)
         Live.shared.refresh()
         Engine.apply()
         Guard.takeOver()
@@ -147,14 +150,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         Store.defaults.set(Array(known), forKey: "unityAdded")
     }
 
-    func applicationWillTerminate(_ n: Notification) { Pointer.shared.restore(); Firewall.shared.stop() }
+    func applicationWillTerminate(_ n: Notification) { if Role.window { return }; Side.shared.close(); Pointer.shared.restore(); Firewall.shared.stop() }
 
-    func applicationShouldHandleReopen(_ s: NSApplication, hasVisibleWindows: Bool) -> Bool { showWindow(); return false }
+    func applicationShouldHandleReopen(_ s: NSApplication, hasVisibleWindows: Bool) -> Bool { Role.window ? front(nil) : showWindow(); return false }
 
-    func showWindow(_ page: Page? = nil) {
+    func showWindow(_ page: Page? = nil) { Side.shared.show(page) }
+
+    // MARK: In the program that only shows the window
+
+    func startWindow() {
+        if let i = CommandLine.arguments.firstIndex(of: "--window"), CommandLine.arguments.count > i + 1, let p = Page(rawValue: CommandLine.arguments[i + 1]) { Nav.shared.page = p }
+        makeMainMenu(); Live.shared.refresh(); Live.shared.listen()
+        WindowSide.shared.ready = { self.front(nil) }
+        WindowSide.shared.start()
+    }
+    /// Quit, from the menu or the Dock, means all of Deskhand. Never says no, or it would hold up logging out.
+    func applicationShouldTerminate(_ s: NSApplication) -> NSApplication.TerminateReply { if Role.window { WindowSide.shared.send(.quit); WindowSide.shared.finish() }; return .terminateNow }
+    func front(_ page: Page?) {
         if let page { Nav.shared.page = page }
         if window == nil { window = makeWindow(); window?.setFrameAutosaveName("main") }
         NSApp.setActivationPolicy(.regular)
+        if window?.isMiniaturized == true { window?.deminiaturize(nil) }
         window?.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
     }
@@ -167,7 +183,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         w.center()
         return w
     }
-    func windowWillClose(_ n: Notification) { Traffic.shared.stop(); DispatchQueue.main.async { self.window?.contentView = nil; self.window = nil; NSApp.setActivationPolicy(.accessory) } /* a hidden window would keep animating */ }
+    /// With the window goes the whole program, and with that every bit of memory it used.
+    func windowWillClose(_ n: Notification) { guard Role.window else { return }; Traffic.shared.stop(); KeyRecorder.shared.leave(); DispatchQueue.main.async { WindowSide.shared.finish() } }
 
     func updateMenu() {
         guard Store.shared.p.menuIcon else { if let item { NSStatusBar.system.removeStatusItem(item) }; item = nil; return }

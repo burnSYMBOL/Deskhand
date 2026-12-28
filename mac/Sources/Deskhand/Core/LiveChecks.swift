@@ -37,6 +37,8 @@ enum LiveChecks {
         if what == "links" { linksCheck(); exit(bad == 0 ? 0 : 1) }
         if what == "keys" { keysCheck(); exit(bad == 0 ? 0 : 1) }
         if what == "quietly" { quietCheck(a.count > 3 ? a[3] : ""); exit(bad == 0 ? 0 : 1) }
+        if what == "side" { sideCheck(); exit(bad == 0 ? 0 : 1) }
+        if what == "pass" { passCheck(a[3], a[4], a.count > 5 ? a[5] : "links"); exit(bad == 0 ? 0 : 1) }
         if what == "own" { ownCheck(); exit(bad == 0 ? 0 : 1) }
         guard AX.trusted, a.count >= 5 else { print("needs Accessibility and a test app"); exit(2) }
         log = a[4]
@@ -142,6 +144,54 @@ enum LiveChecks {
         p.snapSkips = []; Store.shared.p = p; k.update(); press(); ok(got == [.center], "taking it off the list brings them back")
         p.keys["center"] = .cleared; Store.shared.p = p; k.update(); press(); ok(got.isEmpty, "cleared keys do nothing")
     }
+    /// A blocked test app gets a pass; it makes a new connection every half second.
+    static func passCheck(_ app: String, _ to: String, _ kind: String) {
+        log = to; FileManager.default.createFile(atPath: log, contents: nil)
+        let ref = AppRef(url: URL(fileURLWithPath: app)); var p = Prefs()
+        p.snapOn = false; p.mouseOn = false; p.barOn = false; p.mcOn = false; p.quitOn = false; p.menuIcon = false; p.netStays = false; p.blocked = [ref]
+        let pass = kind == "links" ? Pass.make(ref.id, .links, 6) : kind == "minutes" ? Pass(app: ref.id, until: Date().addingTimeInterval(11)) : Pass.make(ref.id, .opens, 1)
+        p.passes = [pass]; Store.shared.p = p; Passes.shared.update(); Firewall.shared.update(); Live.shared.listen(); let bag = Store.shared.changed.sink { Engine.apply($0, Store.shared.p) }; wait(2)
+        func launch() -> NSRunningApplication? {
+            let c = NSWorkspace.OpenConfiguration(); c.createsNewApplicationInstance = true; c.arguments = [log, "count"]; c.activates = false; var t: NSRunningApplication?
+            NSWorkspace.shared.openApplication(at: URL(fileURLWithPath: app), configuration: c) { x, _ in DispatchQueue.main.async { t = x } }; for _ in 0..<50 where t == nil { wait(0.1) }; return t
+        }
+        guard let one = launch() else { ok(false, "the test app opens"); return }
+        if kind == "opens" {
+            wait(8); let got = said("got"); ok(got > 3, "online during its open (\(got) loads)"); ok(Passes.shared.used[pass.id] == 1, "counted as one open")
+            kill(one.processIdentifier, SIGTERM); wait(1.5); ok(Store.shared.p.passes.isEmpty, "over when it quits"); let was = said("got"); let two = launch(); wait(9)
+            ok(said("got") == was && said("stopped") > 0, "blocked the next time (\(said("got") - was) of \(said("got") - was + said("stopped")) through)"); if let two { kill(two.processIdentifier, SIGTERM) }
+        } else {
+            for _ in 0..<50 where !Store.shared.p.passes.isEmpty { wait(0.5) }
+            let got = said("got"), used = Passes.shared.used[pass.id]; ok(Store.shared.p.passes.isEmpty, "the pass ended"); wait(6)
+            ok(kind == "links" ? (4...6).contains(got) : got > 3, "\(got) loads came through\(kind == "links" ? " of 6 allowed connections" : ""), last count \(used.map(String.init) ?? "-")")
+            ok(said("got") <= got && said("stopped") >= 2, "after that nothing did (\(said("stopped")) stopped)"); kill(one.processIdentifier, SIGTERM)
+        }
+        Firewall.shared.stop(); _ = bag
+    }
+    /// The settings window as a program of its own, used the way a person would.
+    static func sideCheck() {
+        guard AX.trusted else { print("needs Accessibility"); exit(2) }
+        let idle = CGEventSource.secondsSinceLastEventType(.hidSystemState, eventType: CGEventType(rawValue: ~0)!); if idle < 60 { print("skipped, the Mac is in use"); exit(3) }
+        var p = Prefs(); p.snapOn = false; p.mouseOn = false; p.barOn = false; p.mcOn = false; p.quitOn = false; p.netOn = false; p.menuIcon = false; p.welcomed = true
+        let bag = Store.shared.changed.sink { _ in Side.shared.changed() }; Store.shared.p = p; wait(1)
+        let before = memory(), t0 = Date(), front = NSWorkspace.shared.frontmostApplication
+        Side.shared.show(); let kid = Side.shared.pid
+        for _ in 0..<100 where AX(pid: kid).windows.isEmpty { wait(0.05) }
+        ok(AX(pid: kid).windows.count == 1, String(format: "the window opens, %.1f s", Date().timeIntervalSince(t0))); wait(1.5)
+        ok(NSWorkspace.shared.frontmostApplication?.processIdentifier == kid, "and is in front")
+        func find(_ el: AX, _ yes: (AX) -> Bool, _ deep: Int = 0) -> AX? { if yes(el) { return el }; if deep > 25 { return nil }; for c in el.children() { if let f = find(c, yes, deep + 1) { return f } }; return nil }
+        func toggle(_ n: String) -> AX? { AX(pid: kid).windows.first.flatMap { find($0) { ($0.role == "AXCheckBox" || $0.role == "AXSwitch") && ($0.string("AXDescription") == n || $0.title == n) } } }
+        if let s = toggle("Mouse") { AXUIElementPerformAction(s.el, kAXPressAction as CFString); wait(0.8); ok(Store.shared.p.mouseOn, "a switch in the window reaches the main program") } else { ok(false, "finds a switch") }
+        Store.shared.p.barOn = true; wait(0.8); ok((toggle("Text bar")?.raw("AXValue") as? NSNumber)?.intValue == 1, "a change in the main program shows in the window")
+        Side.shared.show(.internet); wait(3.5); ok(Side.shared.pid == kid && Side.shared.watching, "asked for again, the same window shows the page")
+        var i = rusage_info_v4(); _ = withUnsafeMutablePointer(to: &i) { $0.withMemoryRebound(to: rusage_info_t?.self, capacity: 1) { proc_pid_rusage(kid, RUSAGE_INFO_V4, $0) } }
+        if let c = AX(pid: kid).windows.first?.closeButton { AXUIElementPerformAction(c.el, kAXPressAction as CFString) }; wait(1.5)
+        ok(!Side.shared.open && kill(kid, 0) != 0 && !Side.shared.watching, "closing the window ends its program"); ok(Store.shared.p.mouseOn && Store.shared.p.barOn, "the settings stay")
+        // Quitting it, as a logout does, ends it at once and asks the main program to quit too.
+        var said = false; Side.shared.quitHere = { said = true }; Side.shared.show(); wait(2); let kid2 = Side.shared.pid
+        NSRunningApplication(processIdentifier: kid2)?.terminate(); wait(1.5); ok(said && kill(kid2, 0) != 0, "quitting the window quits all of Deskhand and never holds up a logout")
+        ok(memory() - before < 3, String(format: "memory: the window took %.0f MB, the main program went from %.1f to %.1f MB", Double(i.ri_phys_footprint) / 1_048_576, before, memory())); front?.activate(); _ = bag
+    }
     static func ownCheck() {
         guard AX.trusted else { print("needs Accessibility"); exit(2) }
         let w = AppDelegate.shared.makeWindow(), was = w.frame; w.orderBack(nil); wait(1.2)
@@ -188,8 +238,13 @@ enum LiveChecks {
     static func seamCheck() {
         let w = windows(); guard w.count == 2, let s = NSScreen.main else { ok(false, "two test windows"); return }
         let q = Snapper.shared.queue, was = w.map(\.frame)
+        /// How many of 20 movements reach Deskhand.
+        func moves() -> Int { let c = Taps.shared.heard; for i in 0..<20 { mouse(.mouseMoved, CGPoint(x: s.usable.midX + CGFloat(i * 9), y: s.usable.midY)) }; wait(0.2); return Taps.shared.heard - c }
+        q.sync { _ = Snapper.shared.place(w[0], .full); w[0].el.raise() }; NSRunningApplication(processIdentifier: pid)?.activate(); SeamDrag.shared.changed(); wait(3)
+        let alone = moves(); ok(alone == 0, "one window fills the screen: \(alone) of 20 mouse movements reach Deskhand")
         q.sync { _ = Snapper.shared.place(w[0], .left); _ = Snapper.shared.place(w[1], .right); w[0].el.raise(); w[1].el.raise() }
         NSRunningApplication(processIdentifier: pid)?.activate(); wait(0.5)
+        SeamDrag.shared.changed(); wait(1.2); let two = moves(); ok(two > 15, "two side by side: \(two) of 20 do")
         guard let l = w[0].frame, let r = w[1].frame else { return }
         let gap = r.minX - l.maxX, y = s.usable.midY + 90; var p = CGPoint(x: (l.maxX + r.minX) / 2, y: y)
         mouse(.mouseMoved, CGPoint(x: p.x - 200, y: y)); wait(0.3); mouse(.mouseMoved, p); wait(0.5); shot("seam")
@@ -203,6 +258,7 @@ enum LiveChecks {
         drag(-2000, 30); let a = w[0].frame ?? .zero, b = w[1].frame ?? .zero
         ok(a.width >= 100 && abs(b.minX - a.maxX - gap) < 3, "stops at the smallest size: \(Int(a.width)) wide, no overlap")
         q.sync { _ = Snapper.shared.place(w[0], .restore) }; ok(near(w[0].frame, was[0]), "Put back still goes to the size from before snapping")
+        q.sync { _ = Snapper.shared.place(w[1], .full); w[1].el.raise() }; SeamDrag.shared.changed(); wait(3); let after = moves(); ok(after == 0, "and none again afterwards (\(after))")
     }
 
     static func smoothCheck() {

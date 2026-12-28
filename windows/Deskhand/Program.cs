@@ -12,6 +12,8 @@ public static class Program
 {
     /// <summary>Set by the checks: no moving pictures, no Windows features.</summary>
     public static bool Headless { get; set; }
+    /// <summary>This copy only shows the settings window.</summary>
+    public static bool Window { get; set; }
     static readonly string LogFile = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Deskhand", "log.txt");
     internal static EventWaitHandle? ShowSignal;
 
@@ -22,15 +24,21 @@ public static class Program
         if (args is ["--fix-wheel"]) return Wheel.Fix();
         AppDomain.CurrentDomain.UnhandledException += (_, e) => Log("Stopped: " + e.ExceptionObject);
         TaskScheduler.UnobservedTaskException += (_, e) => { Log("Task: " + e.Exception); e.SetObserved(); };
+        if (args is ["--window", ..])
+        {
+            Window = true;
+            try { return BuildAvaloniaApp().StartWithClassicDesktopLifetime(args, ShutdownMode.OnExplicitShutdown); } catch (Exception e) { Log("The window could not start: " + e); return 1; }
+        }
         using var one = new Mutex(true, "Deskhand.One", out bool first);
         ShowSignal = new EventWaitHandle(false, EventResetMode.AutoReset, "Deskhand.Show");
-        if (!first) { ShowSignal.Set(); return 0; } // already running: ask that one to show its window
+        if (!first) { Win.AllowSetForegroundWindow(uint.MaxValue); ShowSignal.Set(); return 0; } // already running: ask that one to show its window
         try { Log("Started " + Version); return BuildAvaloniaApp().StartWithClassicDesktopLifetime(args, ShutdownMode.OnExplicitShutdown); }
         catch (Exception e) { Log("Could not start: " + e); return 1; }
     }
     public static string Version => typeof(Program).Assembly.GetName().Version?.ToString(3) ?? "";
     public static AppBuilder BuildAvaloniaApp() => AppBuilder.Configure<App>().UsePlatformDetect().WithInterFont();
 
+    internal static Action<MainWindow>? WindowReady; // for the checks
     static readonly Lock Gate = new();
     public static void Log(string line)
     {
@@ -69,18 +77,25 @@ public sealed class App : Application
         base.OnFrameworkInitializationCompleted();
         if (ApplicationLifetime is not IClassicDesktopStyleApplicationLifetime life) return;
         Dispatcher.UIThread.UnhandledException += (_, e) => { Program.Log("Window: " + e.Exception); e.Handled = true; };
+        if (Program.Window)
+        {
+            void Front() { if (_w == null) return; _w.Show(); if (_w.WindowState == WindowState.Minimized) _w.WindowState = WindowState.Normal; _w.Activate(); }
+            // With the window goes the whole program, and with that every bit of memory it used.
+            WindowSide.Start(() => { Paint(); _w = new MainWindow(); _w.Closed += (_, _) => life.Shutdown(); Front(); Program.WindowReady?.Invoke(_w); }, Front, () => _w?.Refresh(), f => _w?.Heard(f));
+            return;
+        }
         Prefs.Load(); Paint();
+        bool left = Prefs.Now.Passes.Count > 0; if (left) Prefs.Set(p => p.Passes = []);
+        Prefs.Changed += Passes.Update; Prefs.Changed += SeamDrag.Changed;
+        if (left) Task.Run(async () => { if (await Net.Apply() is { } no) Program.Log(no); }); // Deskhand was stopped before it could block these again
         if (StartUp.On) StartUp.Set(true); // the program may have been moved since
-        Input.Start(); Tray(); Prefs.Changed += Tray;
+        Input.Start(); SeamDrag.Changed(); Tray(); Prefs.Changed += Tray;
         new Thread(() => { while (Program.ShowSignal!.WaitOne()) Dispatcher.UIThread.Post(() => Open()); }) { IsBackground = true }.Start();
         if (!Prefs.Now.Welcomed || life.Args?.Contains("--quiet") != true) Open();
     }
-    internal void Open(string? page = null)
-    {
-        if (_w == null) { _w = new MainWindow(); _w.Closed += (_, _) => _w = null; }
-        if (page != null) _w.Go(page);
-        _w.Show(); if (_w.WindowState == WindowState.Minimized) _w.WindowState = WindowState.Normal; _w.Activate();
-    }
+    static void Open() => Side.Show();
+    /// <summary>Ends all of Deskhand, also when asked in the window.</summary>
+    internal static void Quit() { if (Program.Window) { WindowSide.Send("quit"); return; } (Current?.ApplicationLifetime as IClassicDesktopStyleApplicationLifetime)?.Shutdown(); }
     void Tray()
     {
         if (!Prefs.Now.Tray) { _tray?.Dispose(); _tray = null; return; }
@@ -90,9 +105,9 @@ public sealed class App : Application
         void Add(string t, Action a, bool? on = null) { var i = new NativeMenuItem(t); if (on is { } v) { i.ToggleType = MenuItemToggleType.CheckBox; i.IsChecked = v; } i.Click += (_, _) => a(); m.Items.Add(i); }
         Add("Last two side by side", () => FromMenu(Spot.Pair));
         m.Items.Add(new NativeMenuItemSeparator());
-        foreach (var (name, get, set) in MainWindow.Features) Add(name, () => { bool v = !get(Prefs.Now); if (name == "Internet") { Block(v); return; } Prefs.Set(p => set(p, v)); _w?.Refresh(); }, get(Prefs.Now));
+        foreach (var (name, get, set) in MainWindow.Features) Add(name, () => { bool v = !get(Prefs.Now); if (name == "Internet") { Block(v); return; } Prefs.Set(p => set(p, v)); }, get(Prefs.Now));
         m.Items.Add(new NativeMenuItemSeparator());
-        Add("Open Deskhand", () => Open()); Add("Quit Deskhand", () => (ApplicationLifetime as IClassicDesktopStyleApplicationLifetime)?.Shutdown());
+        Add("Open Deskhand", () => Open()); Add("Quit Deskhand", Quit);
         _tray.Menu = m;
     }
     /// <summary>Turns blocking on or off. If Windows says no, the switch goes back, so it never claims something that isn't so.</summary>
@@ -100,7 +115,6 @@ public sealed class App : Application
     {
         Prefs.Set(p => p.NetOn = on);
         if (await Task.Run(Net.Apply) is { } no) { Program.Log(no); Prefs.Set(p => p.NetOn = !on); }
-        _w?.Refresh();
     }
     void Clicked(object? s, EventArgs e) => Open();
     /// <summary>Opening the menu took the keyboard away from the window that was in front, so bring that one back first.</summary>

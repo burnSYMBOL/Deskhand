@@ -13,9 +13,10 @@ static unsafe class Input
     /// <summary>Shortcuts Windows would not hand over, because something else has them.</summary>
     public static HashSet<Spot> Taken { get; private set; } = [];
     public static event Action? TakenChanged;
+    public static void HeardTaken(HashSet<Spot> t) { if (!t.SetEquals(Taken)) { Taken = t; TakenChanged?.Invoke(); } }
     static volatile bool _paused;
     /// <summary>On while new keys are being chosen, so pressing them doesn't move a window.</summary>
-    public static bool Paused { get => _paused; set { if (_paused == value) return; _paused = value; if (_thread != null) Win.PostMessageW(_hwnd, Win.WM_APP, 0, 0); } }
+    public static bool Paused { get => _paused; set { if (_paused == value) return; _paused = value; if (Program.Window) WindowSide.Send("paused", value ? "1" : "0"); else if (_thread != null) Win.PostMessageW(_hwnd, Win.WM_APP, 0, 0); } }
 
     public static void Start()
     {

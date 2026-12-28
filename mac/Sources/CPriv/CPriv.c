@@ -20,6 +20,10 @@ int dh_responsible(int pid) {
     return r > 0 ? r : pid;
 }
 
+// A socket has no address yet when it is announced. While connections are counted, ask again a moment later.
+static _Atomic bool ask_again;
+void dh_ask_again(bool on) { ask_again = on; }
+
 bool dh_watch_connections(dispatch_queue_t queue, void (^found)(CFDictionaryRef)) {
     void *lib = dlopen("/System/Library/PrivateFrameworks/NetworkStatistics.framework/NetworkStatistics", RTLD_LAZY);
     if (!lib) return false;
@@ -28,10 +32,17 @@ bool dh_watch_connections(dispatch_queue_t queue, void (^found)(CFDictionaryRef)
     int (*udp)(void *) = dlsym(lib, "NStatManagerAddAllUDP");
     void (*onInfo)(void *, void (^)(CFDictionaryRef)) = dlsym(lib, "NStatSourceSetDescriptionBlock");
     void (*ask)(void *) = dlsym(lib, "NStatSourceQueryDescription");
+    void (*onEnd)(void *, void (^)(void)) = dlsym(lib, "NStatSourceSetRemovedBlock");
     if (!create || !tcp || !udp || !onInfo || !ask) return false;
     void *manager = create(kCFAllocatorDefault, queue, ^(void *source, void *unused) {
         onInfo(source, ^(CFDictionaryRef d) { if (d) found(d); });
         ask(source);
+        if (ask_again && onEnd) {
+            __block bool gone = false; // both happen on this queue
+            onEnd(source, ^{ gone = true; });
+            const int ms[] = {10, 30, 80, 250, 1000, 4000};
+            for (int i = 0; i < 6; i++) dispatch_after(dispatch_time(DISPATCH_TIME_NOW, ms[i] * NSEC_PER_MSEC), queue, ^{ if (!gone) ask(source); });
+        }
     });
     if (!manager) return false;
     tcp(manager); udp(manager);

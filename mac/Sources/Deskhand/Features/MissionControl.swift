@@ -42,10 +42,12 @@ final class MissionControl {
 
     private func begin() {
         timer?.invalidate(); last = []; gone = []
+        Taps.shared.follow(.mission, true)
         scan()
         timer = Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { [weak self] _ in self?.refresh() }
     }
     private func end() {
+        Taps.shared.follow(.mission, false); SeamDrag.shared.changed()
         timer?.invalidate(); timer = nil; last = []
         lock.lock(); _showing = false; _thumbs = []; _hover = nil; _hoverThumb = nil; lock.unlock()
         overlays.forEach { $0.orderOut(nil) }; overlays = []

@@ -9,6 +9,28 @@ using Avalonia.Threading;
 using Avalonia.VisualTree;
 using Deskhand;
 
+// The settings window as a program of its own, without a screen: does what a person would, then closes.
+if (args is ["--window", ..])
+{
+    Deskhand.Program.Headless = Deskhand.Program.Window = true; int step = 0;
+    Deskhand.Program.WindowReady = w =>
+    {
+        void Press(string name) { var b = w.GetVisualDescendants().OfType<ToggleButton>().First(c => AutomationProperties.GetName(c) == name); b.IsChecked = b.IsChecked != true; }
+        var t = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(100) };
+        t.Tick += (_, _) =>
+        {
+            try
+            {
+                if (step == 0) { Press("Mouse"); step = 1; }
+                else if (step == 1 && !Prefs.Now.BarOn) { Prefs.Set(p => p.Gap = 20); step = 2; } // the main program switched the text bar off
+                else if (step == 2 && WindowSide.Facts.Trouble == "a test") { Input.Paused = true; Prefs.Set(p => p.Gap = 22); w.Close(); t.Stop(); }
+            }
+            catch (Exception e) { Console.Error.WriteLine(e); Environment.Exit(9); }
+        }; t.Start();
+    };
+    return AppBuilder.Configure<App>().UseSkia().UseHeadless(new AvaloniaHeadlessPlatformOptions { UseHeadlessDrawing = false }).StartWithClassicDesktopLifetime(args, Avalonia.Controls.ShutdownMode.OnExplicitShutdown);
+}
+
 int bad = 0, n = 0; var dir = args.Length > 0 ? args[0] : "shots"; Directory.CreateDirectory(dir);
 void Ok(bool c, string w) { n++; if (!c) { bad++; Console.WriteLine("FAILED: " + w); } }
 
@@ -37,6 +59,19 @@ Ok(Places.Swipe(.1, .1, false) == Spot.TopRight && Places.Swipe(-.1, .1, false) 
     Ok(Try(b) == b && slept == 32, "text that is ready shows after two looks: " + slept); Ok(Try(a, b, b) == b && slept == 48, "never the text that was selected before: " + slept);
     Ok(Try(null, null, b, b) == b && slept == 64, "an app that is a little slow: " + slept); Ok(Try((Selected?)null) == null && slept == 128, "gives up after 130 ms: " + slept);
     Ok(TextBar.Settle(_ => b, () => true, _ => { }) == null, "a new click drops the old one");
+    // Passes and files
+    var t0 = new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc); var one = new AppRef("One", @"C:\One\One.exe"); var two = new AppRef("Two", @"C:\Two\Two.exe"); var q = new Prefs(); q.Block(one); q.Block(one); q.Block(two);
+    Ok(q.Blocked.Count == 2 && Net.Wanted(q).Count == 2, "each app is blocked once"); q.Let(Pass.Make(one.Id, Pass.Kind.Opens, 2)); q.Let(Pass.Make(one.Id, Pass.Kind.Connections, 10)); Ok(q.Passes.Count == 1 && !q.IsCut(one) && q.IsCut(two), "a new pass replaces the old one");
+    Ok(Net.Wanted(q).Single().Path == two.Path && Net.Wanted(q, true).Count == 2, "only the other app stays in the firewall"); var qq = Prefs.Parse(q.Text()); Ok(qq.Passes.Single() == q.Passes.Single() && !q.Text().Contains('\n'), "passes travel to the window on one line"); q.Free(one); Ok(q.Passes.Count == 0 && q.Blocked.Count == 1, "always online ends it");
+    var u = new Passes.Use(); u = Passes.Step(u, []); Ok(u.N == 0, "not opened yet"); u = Passes.Step(Passes.Step(u, [40]), [40, 41]); Ok(u is { N: 1, Pid: 40 }, "one open counts once"); u = Passes.Step(u, []); Ok(u is { N: 1, Pid: 0 }, "closed"); u = Passes.Step(u, [50]); u = Passes.Step(u, [51]); Ok(u.N == 3, "opened again, and once more between two looks");
+    Ok(Pass.Make("x", Pass.Kind.Minutes, 15, t0).Text(0, t0) == "Online for 15 minutes" && Pass.Make("x", Pass.Kind.Minutes, 1, t0).Text(0, t0.AddSeconds(59)) == "Online for 1 second" && Pass.Make("x", Pass.Kind.Connections, 10).Text(9) == "1 connection left" && Pass.Make("x", Pass.Kind.Opens, 3).Text(1) == "2 opens left" && Pass.Make("x", Pass.Kind.Opens, 1).Text(1) == "Until it closes" && Pass.Make("x", Pass.Kind.Opens, 0).Opens == 1, "what is left, in words");
+    string Why(string x) => Backup.Read(x).Problem ?? "fine";
+    Ok(Why("hello").Contains("doesn't hold") && Why("{}").Contains("doesn't hold") && Why("[1]").Contains("doesn't hold") && Why("""{"app":"Deskhand","system":"Mac","settings":{}}""").Contains("Mac") && Why("""{"app":"Deskhand"}""").Contains("damaged") && Why("""{"app":"Deskhand","settings":{"Gap":"x"}}""").Contains("damaged"), "other files are turned down");
+    var nonsense = Backup.Read("""{"app":"Deskhand","settings":{"Gap":900,"Lead":0,"Accent":"blue","Buttons":[]}}""").Settings; Ok(nonsense is { Gap: 24, Welcomed: true } && nonsense.Lead == Shortcuts.FirstLead && nonsense.Accent == Accent.First && nonsense.Buttons.Count == BarButton.BuiltIn().Count, "nonsense in a file is put right");
+    // Whether the cursor matters at all
+    List<Seam.Win> pair = [new(1, new(6, 6, 957, 1026)), new(2, new(963, 6, 1914, 1026))];
+    Ok(Seam.Any(pair, 6) && !Seam.Any([new(1, new(6, 6, 957, 1026)), new(2, new(1100, 6, 1914, 1026))], 6) && !Seam.Any([pair[0]], 6) && !Seam.Any([], 6), "knows whether windows are side by side"); Ok(!Seam.Any([new(9, new(0, 0, 1920, 1032)), .. pair], 6) && Seam.Any([new(9, new(800, 0, 1200, 500)), .. pair], 6), "a line under another window only counts where it can be seen");
+    Ok(Seam.Any([new(2, new(963, 6, 1914, 513)), new(3, new(963, 519, 1914, 1026))], 6), "one above the other counts too"); Ok(!SeamDrag.Following, "mouse movement is not followed when nothing is side by side");
     Ok(!SeamDrag.Stale(5000, 4000, 3000) && SeamDrag.Stale(5000, 4000, 3500) && SeamDrag.Stale(9001, 5000, 0), "windows are remembered until something happens");
 }
 Selected S(string x, bool e = false) => new(x, default, e); string Ids(Selected s, bool paste) => string.Join(",", Bar.For(s, BarButton.BuiltIn(), paste).Select(b => b.Id));
@@ -138,6 +173,21 @@ Dispatcher.UIThread.Post(async () =>
         boxes[0].Text = "YouTube"; boxes[1].Text = "youtube.com/results?search_query={text}"; await Shot("8-editor", ed); Ok(save.IsEnabled, "a full one can"); save.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent)); await Pump(); Ok(Prefs.Now.Buttons.Any(b => b.Name == "YouTube"), "own button added");
         w.Go("Windows"); await Pump(); await Press("Swipe on title bars"); Ok(!Prefs.Now.SwipeOn, "swipe can be switched off"); var again = Prefs.Parse(File.ReadAllText(Prefs.File!)); Ok(!again.SwipeOn && again.Buttons.Any(b => b.Name == "YouTube"), "settings are saved");
         var fl = new Window { Width = 760, Height = 620, Content = new StackPanel { Background = Avalonia.Media.Brushes.Gray, Children = { TextBar.View(BarButton.BuiltIn().Where(b => b.Id != "link").ToList(), _ => { }, true, out _), new Panel { Height = 420, Width = 700, Children = { OtherHalf.View([new(1, "Inbox - Outlook", chrome.Path), new(2, "Quarterly plan and everything about it.docx - Word", ps.Path), new(3, "Notepad", note.Path)], _ => { }) } } } } }; fl.Show(); await Shot("9-floating", fl);
+        // Online for a while
+        w.Go("Internet"); await Pump();
+        Prefs.Set(p => { p.NetList = false; p.Block(chrome); }); w.Refresh(); await Pump(); Ok(Prefs.Now.IsCut(chrome), "blocked");
+        var hm = w.HowMuch(chrome, Pass.Kind.Connections); await Pump(); await Shot("20-how-much", hm); hm.GetVisualDescendants().OfType<Button>().First(b => b.IsDefault).RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent)); await Pump();
+        Ok(Prefs.Now.PassOf(chrome)?.Links == 25 && !Prefs.Now.IsCut(chrome) && Net.Wanted(Prefs.Now).All(x => x.Path != chrome.Path) && Net.Wanted(Prefs.Now, true).Any(x => x.Path == chrome.Path), "let online for 25 connections, and blocked again if Deskhand closes");
+        await Shot("21-online-for-a-while"); await Press("Google Chrome may use the internet"); Ok(Prefs.Now.IsCut(chrome) && Prefs.Now.Passes.Count == 0, "the switch ends it");
+        // Saving and restoring
+        var saved = Backup.Write(Prefs.Now, false); double had = Prefs.Now.Gap; Prefs.Set(p => { p.Gap = 2; p.Blocked = []; }); await w.Restore(saved); w.Go("General"); await Pump(); Ok(Prefs.Now.Gap == had && Prefs.Now.IsCut(chrome), "a saved file brings everything back"); await Shot("22-restored");
+        await Press("Undo"); Ok(Prefs.Now.Gap == 2 && Prefs.Now.Blocked.Count == 0, "and that can be undone"); await w.Restore("nonsense"); Ok(Prefs.Now.Gap == 2, "a wrong file changes nothing");
+        // The window as a program of its own
+        Prefs.Set(p => { p.MouseOn = false; p.BarOn = true; p.Gap = 4; }); async Task<bool> Until(Func<bool> f) { for (int i = 0; i < 200 && !f(); i++) await Pump(50); return f(); }
+        Side.Again = () => new(Environment.ProcessPath!) { ArgumentList = { typeof(Program).Assembly.Location } }; Side.Show(); Ok(Side.Open, "the window starts"); var kid = System.Diagnostics.Process.GetProcessById((int)Side.Pid);
+        Ok(await Until(() => Prefs.Now.MouseOn), "a switch in the window reaches the main program"); Prefs.Set(p => p.BarOn = false); Ok(await Until(() => Prefs.Now.Gap == 20), "a change in the main program reaches the window");
+        Ok(Prefs.Parse(File.ReadAllText(Prefs.File!)).Gap == 20, "the main program saves it"); Side.Show(); Ok(Side.Pid == kid.Id, "asked for again, there is still one window"); Side.Trouble = "a test"; Side.Tell();
+        Ok(await Until(() => !Side.Open) && kid.HasExited, "closing the window ends its program"); Ok(Prefs.Now.Gap == 22 && Prefs.Now is { MouseOn: true, BarOn: false }, "the last change just before closing isn't lost"); Ok(!Input.Paused, "the shortcuts work again");
     }
     catch (Exception e) { bad++; Console.WriteLine("FAILED: " + e); }
     stop.Cancel();

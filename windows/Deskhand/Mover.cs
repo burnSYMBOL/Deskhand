@@ -18,7 +18,7 @@ static class Mover
         if (s == Spot.Pair) { Pair(); return; }
         var h = window != 0 ? window : Win.GetForegroundWindow();
         if (!Movable(h)) return;
-        Place(h, s);
+        Place(h, s); SeamDrag.Changed();
         if (offer && Prefs.Now.PickerOn && s is Spot.Left or Spot.Right) Offer(h, s == Spot.Left ? Spot.Right : Spot.Left);
     });
 
@@ -107,6 +107,7 @@ static class Mover
             { Program.Log("Windows did not allow moving “" + Win.Class(h) + "”. Apps run as administrator can't be moved."); return; }
         }
     }
+    internal static List<nint> Screens() => Monitors();
     static List<nint> Monitors() { var l = new List<nint>(); Win.EnumDisplayMonitors(0, 0, (m, _, _, _) => { l.Add(m); return true; }, 0); return l; }
 
     /// <summary>Windows you could switch to, front to back.</summary>

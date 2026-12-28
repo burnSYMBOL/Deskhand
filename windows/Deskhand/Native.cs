@@ -57,6 +57,7 @@ static unsafe class Win
     [DllImport("user32")] public static extern nint GetAncestor(nint h, uint f);
     [DllImport("user32")] public static extern nint GetForegroundWindow();
     [DllImport("user32")] public static extern bool SetForegroundWindow(nint h);
+    [DllImport("user32")] public static extern bool AllowSetForegroundWindow(uint pid);
     [DllImport("user32")] public static extern bool GetWindowRect(nint h, out Box r);
     [DllImport("user32", SetLastError = true)] public static extern bool SetWindowPos(nint h, nint after, int x, int y, int w, int hh, uint f);
     [DllImport("user32")] public static extern bool ShowWindow(nint h, int c);

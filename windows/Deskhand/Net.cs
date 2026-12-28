@@ -44,7 +44,7 @@ static class Net
         return null;
     }
 
-    public static List<Rule> Wanted(Prefs p) => !p.NetOn ? [] : p.Blocked.SelectMany(a => Programs(a.Path).Select(x => new Rule($"Deskhand: {a.Name} ({System.IO.Path.GetFileName(x)}) {Mark(x)}", x))).DistinctBy(r => r.Path.ToLowerInvariant()).ToList();
+    public static List<Rule> Wanted(Prefs p, bool all = false) => !p.NetOn ? [] : p.Blocked.Where(a => all || p.PassOf(a) == null).SelectMany(a => Programs(a.Path).Select(x => new Rule($"Deskhand: {a.Name} ({System.IO.Path.GetFileName(x)}) {Mark(x)}", x))).DistinctBy(r => r.Path.ToLowerInvariant()).ToList();
 
     /// <summary>Two programs can share a file name, and rules are removed by name, so each name must be different.</summary>
     static string Mark(string path) => Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(path.ToLowerInvariant())))[..6];
@@ -68,18 +68,27 @@ static class Net
     /// <summary>Makes the firewall match the list. Returns what went wrong, or null.</summary>
     public static async Task<string?> Apply()
     {
+        if (Program.Window) return await WindowSide.Apply(); // the main program keeps the helper
         await Gate.WaitAsync();
         try
         {
             var want = Wanted(Prefs.Now);
             if (Active() is { } have && have.SetEquals(want.Select(w => w.Path))) return null;
             if (_pipe is not { IsConnected: true } && await StartHelper() is { } no) return no;
-            await _out!.WriteLineAsync(JsonSerializer.Serialize(want)); await _out.FlushAsync();
+            await _out!.WriteLineAsync(JsonSerializer.Serialize(new Order(want, Prefs.Now.Passes.Count > 0 ? Wanted(Prefs.Now, true) : null))); await _out.FlushAsync();
             var answer = await _in!.ReadLineAsync().WaitAsync(TimeSpan.FromSeconds(60));
             return answer == "ok" ? null : answer ?? "The firewall helper stopped.";
         }
         catch (Exception e) { Program.Log("Firewall: " + e); _pipe?.Dispose(); _pipe = null; return "Windows Firewall could not be changed: " + e.Message; }
         finally { Gate.Release(); }
+    }
+    /// <summary>What the helper has to block now, and what once Deskhand has closed. Null when that is the same.</summary>
+    sealed record Order(List<Rule> Now, List<Rule>? After);
+    /// <summary>Asks for administrator rights. False when the answer is no.</summary>
+    internal static bool Raise(string name)
+    {
+        try { Process.Start(new ProcessStartInfo(Environment.ProcessPath!, $"--firewall {name}") { UseShellExecute = true, Verb = "runas" }); return true; }
+        catch (Win32Exception e) { if (e.NativeErrorCode != 1223) Program.Log("Firewall helper: " + e.Message); return false; }
     }
     static async Task<string?> StartHelper()
     {
@@ -87,8 +96,7 @@ static class Net
         var name = "Deskhand-" + Guid.NewGuid().ToString("N");
         // This side owns the pipe and only the person signed in may open it (administrators always can).
         _pipe = new NamedPipeServerStream(name, PipeDirection.InOut, 1, PipeTransmissionMode.Byte, PipeOptions.Asynchronous);
-        try { Process.Start(new ProcessStartInfo(Environment.ProcessPath!, $"--firewall {name}") { UseShellExecute = true, Verb = "runas" }); }
-        catch (Win32Exception e) when (e.NativeErrorCode == 1223) { _pipe.Dispose(); _pipe = null; return "Nothing was changed, because Windows was not given permission."; }
+        if (!(Side.Open ? await Side.Raise(name) : Raise(name))) { _pipe.Dispose(); _pipe = null; return "Nothing was changed, because Windows was not given permission."; }
         await _pipe.WaitForConnectionAsync(new CancellationTokenSource(TimeSpan.FromSeconds(60)).Token);
         _in = new StreamReader(_pipe); _out = new StreamWriter(_pipe);
         return null;
@@ -101,9 +109,15 @@ static class Net
         using var p = new NamedPipeClientStream(".", pipe, PipeDirection.InOut);
         p.Connect(20000);
         using var r = new StreamReader(p); using var w = new StreamWriter(p) { AutoFlush = true };
-        while (r.ReadLine() is { } line) // ends when Deskhand closes
-            try { Write(JsonSerializer.Deserialize<List<Rule>>(line)!); w.WriteLine("ok"); }
-            catch (Exception e) { w.WriteLine("Windows Firewall could not be changed: " + e.Message.ReplaceLineEndings(" ")); }
+        List<Rule>? after = null;
+        try
+        {
+            while (r.ReadLine() is { } line) // ends when Deskhand closes
+                try { var o = JsonSerializer.Deserialize<Order>(line)!; after = o.After; Write(o.Now); w.WriteLine("ok"); }
+                catch (Exception e) when (e is not IOException) { w.WriteLine("Windows Firewall could not be changed: " + e.Message.ReplaceLineEndings(" ")); }
+        }
+        catch (IOException) { } // Deskhand was stopped in the middle of something
+        if (after != null) Write(after); // nobody is left to end an app's time online, so end it now
         return 0;
     }
     static void Write(List<Rule> want)
@@ -177,7 +191,7 @@ static unsafe class Traffic
     public static List<AppRef> Running()
     {
         var l = new List<AppRef>();
-        if (OperatingSystem.IsWindows()) foreach (var h in Mover.Open()) if (Win.PathOf(Win.Pid(h)) is { } p && !p.EndsWith("ApplicationFrameHost.exe", StringComparison.OrdinalIgnoreCase)) l.Add(Name(p));
+        if (OperatingSystem.IsWindows()) foreach (var h in Mover.Open()) if (Win.PathOf(Win.Pid(h)) is { } p && !p.EndsWith("ApplicationFrameHost.exe", StringComparison.OrdinalIgnoreCase) && !p.Equals(Environment.ProcessPath, StringComparison.OrdinalIgnoreCase)) l.Add(Name(p));
         return l.DistinctBy(a => a.Id).ToList();
     }
     public static string Rate(double b) => b < 1 ? "0 KB/s" : b < 1e6 ? $"{b / 1000:0.#} KB/s" : $"{b / 1e6:0.0} MB/s";

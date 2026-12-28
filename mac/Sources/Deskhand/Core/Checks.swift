@@ -103,6 +103,29 @@ enum Checks {
         let wait = Links.parse("udp4 *:5353<->*:*,,1,2,"); ok(wait.map(Links.state) == .waiting, "a waiting port"); ok(Links.parse("apsd.371,,286587,1583408,") == nil && Links.parse(",state,bytes_in,bytes_out,") == nil, "program lines are not connections")
         ok(Traffic.parse("tcp6 a%en0.1<->b%en0.443,Weird,1,2,") == nil, "connections are not programs"); ok(Links.read(Data([16, 2, 1, 187, 8, 8, 4, 4])).map { "\($0.0) \($0.1)" } == "8.8.4.4 443", "address from macOS")
 
+        // Online for a while
+        let now = Date(timeIntervalSince1970: 1_000_000); var q = Prefs(); q.blocked = [listed, bare]
+        ok(q.cut(now: now).count == 2 && q.isCut(listed), "blocked without a pass")
+        q.let_(.make("a.b", .minutes, 15, now: now)); ok(q.cut(now: now).map(\.id) == ["/x/B.app"] && !q.isCut(listed), "a pass lets one app through, not the other")
+        ok(q.cut(now: now.addingTimeInterval(899)).count == 1 && q.cut(now: now.addingTimeInterval(900)).count == 2 && q.cut(closed: true, now: now).count == 1, "time runs out to the second, also with Deskhand closed")
+        q.let_(.make("a.b", .links, 10)); ok(q.passes.count == 1 && q.cut().count == 1 && q.cut(closed: true).count == 2, "a new pass replaces the old one; nobody counts while Deskhand is closed, so then it's blocked")
+        q.let_(.make("a.b", .opens, 2)); ok(q.cut(closed: true).count == 2, "the same for opens"); q.block(listed); ok(q.passes.isEmpty && q.blocked.count == 2, "blocking ends the pass and lists the app once"); q.let_(.make("a.b", .opens, 2)); q.free(listed); ok(q.passes.isEmpty && q.blocked.count == 1, "always online ends it too")
+        var u = Passes.Use(); u = Passes.step(u, []); ok(u.n == 0, "not opened yet"); u = Passes.step(u, [40]); u = Passes.step(u, [40]); ok(u.n == 1 && u.pid == 40, "one open counts once"); u = Passes.step(u, [40, 41]); ok(u.n == 1, "a second copy is the same open")
+        u = Passes.step(u, []); ok(u.n == 1 && u.pid == 0, "quit"); u = Passes.step(u, [50]); ok(u.n == 2 && u.pid == 50, "opened again"); u = Passes.step(u, [51]); ok(u.n == 3, "quit and opened between two looks")
+        ok(Pass.make("x", .links, 0).links == 1 && Pass.make("x", .opens, 99_999).opens == 9999, "amounts stay sensible")
+        ok(Pass.make("x", .minutes, 15, now: now).text(used: 0, now: now) == "Online for 15 minutes" && Pass.make("x", .minutes, 1, now: now).text(used: 0, now: now.addingTimeInterval(59)) == "Online for 1 second" && Pass.make("x", .minutes, 600, now: now).text(used: 0, now: now) == "Online for 10 hours", "time left in words")
+        ok(Pass.make("x", .links, 10).text(used: 9) == "1 connection left" && Pass.make("x", .links, 10).text(used: 10) == "No connections left" && Pass.make("x", .opens, 3).text(used: 1) == "2 opens left" && Pass.make("x", .opens, 1).text(used: 1) == "Until it quits", "counts left in words")
+        // Saving and restoring
+        var s = Prefs(); s.gap = 14; s.accent = "#FF7A00"; s.blocked = [listed]; s.quitNever = [bare]; s.keys = ["left": Combo(code: 0x31, mods: 0x1800)]; s.welcomed = true; s.importsOffered = true; s.barButtons.append(BarButton(id: "mine", kind: .url, name: "YouTube", symbol: "star", value: "https://x.y/{text}", custom: true)); s.passes = [.make("a.b", .links, 5)]
+        if let d = try? Backup.write(s, login: true, version: "1") { let r = try? Backup.read(d); s.passes = []; ok(r?.settings == s && r?.login == true, "saved settings come back the same, without passes"); ok(!String(decoding: d, as: UTF8.self).contains(NSUserName()), "nothing about the person in the file") } else { ok(false, "settings are written") }
+        func why(_ t: String) -> String { do { _ = try Backup.read(Data(t.utf8)); return "fine" } catch { return error.localizedDescription } }
+        ok(why("hello").contains("doesn't hold") && why("{}").contains("doesn't hold") && why(#"{"app":"Deskhand","system":"Windows","settings":{}}"#).contains("Windows") && why(#"{"app":"Deskhand","settings":{"gap":"x"}}"#).contains("damaged") && why(#"{"app":"Deskhand"}"#).contains("damaged"), "other files are turned down")
+        if let r = try? Backup.read(Data(#"{"app":"Deskhand","settings":{"gap":900,"pointerSpeed":0,"lead":0,"accent":"blue","barButtons":[]}}"#.utf8)) { ok(r.settings.gap == 24 && r.settings.pointerSpeed == 0.25 && r.settings.lead == HotKeys.firstLead && r.settings.accent == Accent.first && r.settings.barButtons.count == BarButton.builtIn.count && r.settings.welcomed, "nonsense in a file is put right") } else { ok(false, "nonsense in a file is put right") }
+        // The line between windows, and whether the cursor matters at all
+        let pair = [win(1, 6, 39, 855, 1012), win(2, 867, 39, 855, 1012)]
+        ok(Seam.any(in: pair, gap: 6) && !Seam.any(in: [win(1, 6, 39, 855, 1012), win(2, 1000, 39, 700, 1012)], gap: 6) && !Seam.any(in: [win(1, 6, 39, 855, 1012)], gap: 6) && !Seam.any(in: [], gap: 6), "knows whether windows are side by side")
+        ok(!Seam.any(in: [win(9, 0, 30, 1728, 1030)] + pair, gap: 6) && Seam.any(in: [win(9, 700, 30, 400, 500)] + pair, gap: 6), "a line under another window only counts where it can be seen"); ok(Seam.any(in: [win(2, 867, 39, 855, 503), win(3, 867, 548, 855, 503)], gap: 6), "one above the other counts too")
+
         let old = Store.read(Data(#"{"gap":12,"netOn":false}"#.utf8))
         ok(old?.gap == 12 && old?.netOn == false && old?.barOn == true, "old settings keep working")
         print(failed == 0 ? "All \(count) checks passed" : "\(failed) of \(count) failed"); exit(failed == 0 ? 0 : 1)
