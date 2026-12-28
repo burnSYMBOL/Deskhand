@@ -109,6 +109,20 @@ struct Prefs: Codable, Equatable {
     var netStays = true // keep blocking while Deskhand is closed
     var blocked: [AppRef] = []
     var passes: [Pass] = [] // blocked apps that may go online for a while
+    // Menu bar
+    var blackBar = false
+    var blackRound = false
+    var blackNotchOnly = false
+    var calendarOn = false
+    var calendarText = false // "Mon Dec 28" instead of the little page
+    var calendarWeeks = false
+    // Keep awake. Whether it is on is not a setting: it is off whenever Deskhand starts.
+    var awakeMinutes = 0 // 0 is until it is turned off
+    var awakeScreen = true
+    var awakeIcon = false
+    // Battery
+    var limitOn = false
+    var limit = 80
     // General
     var accent = Accent.first
     var menuIcon = true

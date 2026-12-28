@@ -41,6 +41,16 @@ enum Shots {
         shoot(RootView(), "0-welcome", size, dark: false)
         s.p.welcomed = true
         for (i, p) in Page.allCases.enumerated() { Nav.shared.page = p; shoot(RootView(), "\(i + 1)-\(p.rawValue)", size, dark: i % 2 == 1) }
+        shoot(ZStack { Color(hex: 0x3A6EA5); VStack(spacing: 16) { BarView(buttons: Array(s.p.barButtons.prefix(6)), state: BarState(), run: { _ in }); BarView(buttons: Array(s.p.barButtons.prefix(6)), state: BarState(), run: { _ in }, over: "copy"); BarView(buttons: Array(s.p.barButtons.prefix(6)), above: false, state: BarState(), run: { _ in }, over: "search") }.scaleEffect(1.5) }, "bar-hover", CGSize(width: 760, height: 420), dark: false)
+        s.p.blackBar = true; s.p.blackRound = true; s.p.calendarOn = true; s.p.calendarWeeks = true; Nav.shared.page = .menubar; shoot(RootView(), "menubar-on", size, dark: false); s.p.calendarWeeks = false
+        WindowSide.shared.fake(Facts(trusted: true, awake: .init(on: true, until: Date().addingTimeInterval(3600)))); Nav.shared.page = .awake; shoot(RootView(), "awake-on", size, dark: false)
+        s.p.limitOn = true; Nav.shared.page = .battery; shoot(RootView(), "battery-on", size, dark: true); s.p.limit = 60; shoot(RootView(), "battery-60", size, dark: false); s.p.limit = 80
+        let all = Uninstall.apps(); Apps.shared.all = all; Apps.shared.sizes = Dictionary(uniqueKeysWithValues: all.enumerated().map { ($1.id, Int64(40_000_000 * ($0 % 9 + 1))) })
+        if let a = all.first { Apps.shared.picked = a; let l = "Library/"; Apps.shared.pieces = [("Preferences/\(a.bundleID).plist", 12_000, true), ("Caches/\(a.bundleID)", 88_000_000, true), ("Containers/\(a.bundleID)", nil, true), ("Application Support/\(a.name)", 4_000_000, false)].map { Uninstall.Piece(url: URL(fileURLWithPath: NSHomeDirectory() + "/" + l + $0.0), size: $0.1, sure: $0.2) }; Apps.shared.keep = Set(Apps.shared.pieces!.filter { !$0.sure }.map(\.id)) }
+        Nav.shared.page = .uninstall; shoot(RootView(), "uninstall-picked", size, dark: false)
+        func job(_ l: String, _ p: String, _ on: Bool, _ pid: Int32?) -> Launch.Job { .init(label: l, plist: URL(fileURLWithPath: "/tmp/\(l)"), program: p, service: false, on: on, pid: pid) }
+        Jobs.shared.agents = [job("com.example.updater", "/System/Applications/App Store.app/x", true, 300), job("com.example.old", "/nowhere/x", true, nil), job("com.example.sync", "/System/Applications/Photos.app/x", false, nil)]; Jobs.shared.running = Running.read()
+        Nav.shared.page = .startup; shoot(RootView(), "startup-items", size, dark: false); Jobs.shared.tab = 1; shoot(RootView(), "startup-processes", size, dark: true); Jobs.shared.tab = 0
         func bar(_ n: String, dark: Bool) { shoot(ZStack { Color.page; BarPreview().scaleEffect(1.6) }, n, CGSize(width: 760, height: 220), dark: dark) }
         bar("bar-light", dark: false); bar("bar-dark", dark: true)
         shoot(ScrollView { KeysCard(over: .constant(.left)).padding(20) }.background(Color.page), "keys", CGSize(width: 860, height: 640), dark: false)

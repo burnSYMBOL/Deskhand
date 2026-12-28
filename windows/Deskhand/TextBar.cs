@@ -96,19 +96,23 @@ static class TextBar
         t.Start();
     }
 
+    static IBrush Fade(Color top, Color bottom) => new LinearGradientBrush { StartPoint = new(0, 0, RelativeUnit.Relative), EndPoint = new(0, 1, RelativeUnit.Relative), GradientStops = { new(top, 0), new(bottom, 1) } }.ToImmutable();
+    /// <summary>Black glass, lit from above. The accent color shows only under the cursor.</summary>
+    static readonly IBrush Glass = new LinearGradientBrush { StartPoint = new(0, 0, RelativeUnit.Relative), EndPoint = new(0, 1, RelativeUnit.Relative), GradientStops = { new(Color.Parse("#4A4D55"), 0), new(Color.Parse("#26282D"), .5), new(Color.Parse("#141519"), .5), new(Color.Parse("#0B0C0F"), 1) } }.ToImmutable();
+
     public static Control View(List<BarButton> list, Action<BarButton> run, bool above, out Control tip)
     {
         var row = new StackPanel { Orientation = Avalonia.Layout.Orientation.Horizontal };
         foreach (var b in list)
         {
-            if (row.Children.Count > 0) row.Children.Add(new Border { Width = 1, Height = 18, Background = Ui.B(Colors.White, .28) });
+            if (row.Children.Count > 0) row.Children.Add(new Border { Width = 1, Height = 18, Background = Ui.B(Colors.White, .16) });
             var c = Ui.Plain(b.Kind is Act.Cut or Act.Copy or Act.Paste ? Ui.T(b.Name, 13, FontWeight.Medium, Brushes.White) : Ui.Icon(b.Icon, 16, Brushes.White), b.Name, () => run(b));
             c.Height = 34; c.Padding = new(12, 0); c.CornerRadius = new(0); ToolTip.SetTip(c, b.Name); ToolTip.SetShowDelay(c, 500);
-            c.PointerEntered += (_, _) => c.Background = Ui.B(Colors.Black, .24); c.PointerExited += (_, _) => c.Background = Brushes.Transparent;
+            c.PointerEntered += (_, _) => c.Background = Fade(Accent.Mix(Accent.Now.Fill, Colors.White, .16), Accent.Now.Fill); c.PointerExited += (_, _) => c.Background = Brushes.Transparent;
             row.Children.Add(c);
         }
-        var box = new Border { Background = Ui.B(Ui.Deep), CornerRadius = new(8), BorderThickness = new(1), BorderBrush = Ui.B(Colors.White, .22), ClipToBounds = true, HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Center, Child = row, BoxShadow = BoxShadows.Parse("0 3 10 0 #60000000") };
-        tip = new Avalonia.Controls.Shapes.Path { Data = Geometry.Parse(above ? "M0,0 L14,0 L7,6 Z" : "M0,6 L14,6 L7,0 Z"), Fill = Ui.B(Ui.Deep), HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Center };
+        var box = new Border { Background = Glass, CornerRadius = new(8), BorderThickness = new(1), BorderBrush = Fade(Color.FromArgb(102, 255, 255, 255), Color.FromArgb(36, 255, 255, 255)), ClipToBounds = true, HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Center, Child = row, BoxShadow = BoxShadows.Parse("0 3 10 0 #60000000") };
+        tip = new Avalonia.Controls.Shapes.Path { Data = Geometry.Parse(above ? "M0,0 L14,0 L7,6 Z" : "M0,6 L14,6 L7,0 Z"), Fill = Ui.B(above ? Color.Parse("#0B0C0F") : Color.Parse("#4A4D55")), HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Center };
         var all = above ? Ui.Col(0, box, tip) : Ui.Col(0, tip, box);
         all.Margin = new(12);
         return all;

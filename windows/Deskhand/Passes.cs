@@ -110,7 +110,7 @@ public static class Backup
     /// <summary>Someone may have edited the file, so nothing in it may leave Deskhand unusable.</summary>
     static Prefs Tidy(Prefs p)
     {
-        p.Gap = double.IsFinite(p.Gap) ? Math.Clamp(p.Gap, 0, 24) : 6; p.Passes = []; p.Welcomed = true;
+        p.Gap = double.IsFinite(p.Gap) ? Math.Clamp(p.Gap, 0, 24) : 6; p.Passes = []; p.Welcomed = true; p.AwakeMinutes = Math.Clamp(p.AwakeMinutes, 0, 1440);
         if (!Shortcuts.GoodLead(p.Lead)) p.Lead = Shortcuts.FirstLead; if (Accent.Read(p.Accent) == null) p.Accent = Accent.First;
         p.Buttons = [.. p.Buttons.DistinctBy(b => b.Id)];
         foreach (var l in new[] { p.Blocked, p.SnapSkips, p.BarSkips }) l.RemoveAll(a => a is not { Path.Length: > 0, Name: not null });

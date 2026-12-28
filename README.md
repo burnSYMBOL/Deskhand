@@ -19,6 +19,12 @@ One small app for windows, scrolling, selected text and internet access. Two nat
 | Block apps from the internet | stays on when Deskhand is closed | Windows Firewall, stays when closed |
 | Let a blocked app online for a while: minutes, opens or connections | yes, time goes on when Deskhand is closed | yes, ends when Deskhand closes |
 | Save every setting in one file, restore it, and undo that | yes | yes |
+| Text bar: black glass, the accent color under the cursor | yes | yes |
+| Keep awake, with or without an end | yes, also a cup in the menu bar | yes, also in the menu by the clock |
+| Startup items, processes and services | yes | yes |
+| Uninstall an app with its files elsewhere | yes | no, Windows has its own |
+| Black menu bar that hides the notch, menu bar calendar | yes | no |
+| Stop charging at a percentage | yes | no, every maker does it differently |
 | Live list of every connection: app, address, port, type, state | also speed and stopped tries | yes |
 
 ## Build
@@ -57,9 +63,20 @@ A `Pass` lasts for a time, a number of opens or a number of connections (`Passes
 - On Windows the helper with administrator rights puts every block back when Deskhand closes or crashes. Connections are counted twice a second, so very short ones can be missed, and connections over UDP (such as QUIC) are not counted.
 - `--live pass <test app> <log> links|minutes|opens` proves it with a real app, and `--live side` uses the settings window the way a person would.
 
+## Tools
+
+- **Black menu bar** (`BlackBar`): a black strip between the wallpaper and the menu bar. macOS picks black or white menu text from the wallpaper file, not from what is behind the bar. Only when the text would be black, the picture is swapped for a copy with a black top, kept in Application Support; switching off or quitting puts the user's own back. One of Deskhand's icons tells the color of the text, and macOS reports when it changes.
+- **Charge limit** (`Charge`, `Limit.m`, `Sources/Power`): from 80 percent up macOS's own limit (26.4 and later) is used. It needs no password and works while the Mac sleeps. Below that, or on an older macOS, a small root helper works the chip's switch (`CHTE`, or `CH0B` and `CH0C`). It is only installed when the user asks, sleeps until macOS reports a battery change, takes nothing but a number from 20 to 100, and only from the person at the screen. Macs with firmware from macOS 26.7 or 27 no longer have that switch.
+- **Uninstall**: matches by bundle ID at a dot, so `com.maker.app` never takes files of `com.maker.apps`. Things that only share the name are shown but not ticked. Everything goes to the Trash and can be put back. `Uninstall.allowed` is the last word on what may be moved.
+- **Startup**: on the Mac `launchctl disable` and `enable`, on Windows the same marks Task Manager uses, so files and entries stay. Parts of macOS and Windows can't be changed. Processes are read every 3 seconds, only while that page is open.
+- `--live bar <folder>` tries the bar, calendar and cup in the real menu bar, `--live job` turns a real startup item off and on (macOS shows a note).
+
 ## Limits
+
+- The helper for limits below 80 percent has not run yet: it needs an administrator password. Its rule is checked, and reading the switch works.
+- The wallpaper swap has only been checked on pictures, because the Mac used for testing already had white menu text.
 
 - Mac blocking works by cutting an app's connections as they open. `--live net <test app> <log> hammer` proves it against an app that never stops trying: run `netoff` beside it for comparison. It can't stop programs that run as the system, and it may also cut an app's connections to this same Mac.
 - Pointer speed on the Mac uses a private macOS call and has not been tried with a real mouse.
 - "Names" in the connection list asks your own name server which name belongs to an address. It can be switched off.
-- The Windows version has only been checked off-screen on a Mac. Swiping, the shared line, smooth scrolling, the connection list, the text bar and the firewall need a run on a real PC.
+- The Windows version has only been checked off-screen on a Mac. Keeping awake, startup items, services, processes, swiping, the shared line, smooth scrolling, the connection list, the text bar and the firewall need a run on a real PC.

@@ -21,6 +21,7 @@ public static class Program
     public static int Main(string[] args)
     {
         if (args is ["--firewall", var pipe]) return Net.Helper(pipe);
+        if (args is ["--change", var change]) return Startup.Perform(change);
         if (args is ["--fix-wheel"]) return Wheel.Fix();
         AppDomain.CurrentDomain.UnhandledException += (_, e) => Log("Stopped: " + e.ExceptionObject);
         TaskScheduler.UnobservedTaskException += (_, e) => { Log("Task: " + e.Exception); e.SetObserved(); };
@@ -89,7 +90,8 @@ public sealed class App : Application
         Prefs.Changed += Passes.Update; Prefs.Changed += SeamDrag.Changed;
         if (left) Task.Run(async () => { if (await Net.Apply() is { } no) Program.Log(no); }); // Deskhand was stopped before it could block these again
         if (StartUp.On) StartUp.Set(true); // the program may have been moved since
-        Input.Start(); SeamDrag.Changed(); Tray(); Prefs.Changed += Tray;
+        Input.Start(); SeamDrag.Changed(); Tray(); Prefs.Changed += Tray; Awake.Changed += () => Dispatcher.UIThread.Post(Tray);
+        bool screen = Prefs.Now.AwakeScreen; Prefs.Changed += () => { if (screen != Prefs.Now.AwakeScreen) { screen = Prefs.Now.AwakeScreen; Awake.Again(); } };
         new Thread(() => { while (Program.ShowSignal!.WaitOne()) Dispatcher.UIThread.Post(() => Open()); }) { IsBackground = true }.Start();
         if (!Prefs.Now.Welcomed || life.Args?.Contains("--quiet") != true) Open();
     }
@@ -106,6 +108,11 @@ public sealed class App : Application
         Add("Last two side by side", () => FromMenu(Spot.Pair));
         m.Items.Add(new NativeMenuItemSeparator());
         foreach (var (name, get, set) in MainWindow.Features) Add(name, () => { bool v = !get(Prefs.Now); if (name == "Internet") { Block(v); return; } Prefs.Set(p => set(p, v)); }, get(Prefs.Now));
+        m.Items.Add(new NativeMenuItemSeparator());
+        var awake = new NativeMenu(); void Hours(string t, Action a) { var i = new NativeMenuItem(t); i.Click += (_, _) => a(); awake.Items.Add(i); }
+        if (Awake.On) { Hours(Awake.Until is { } u ? $"Turn off (awake until {u.ToLocalTime():t})" : "Turn off", Awake.Stop); awake.Items.Add(new NativeMenuItemSeparator()); }
+        Hours(Awake.Label(0), () => Awake.Start(0)); foreach (var n in Awake.Choices) Hours("For " + Awake.Label(n), () => Awake.Start(n));
+        m.Items.Add(new NativeMenuItem(Awake.On ? "Keep awake (on)" : "Keep awake") { Menu = awake }); _tray.ToolTipText = Awake.On ? "Deskhand. Keeping this PC awake" : "Deskhand";
         m.Items.Add(new NativeMenuItemSeparator());
         Add("Open Deskhand", () => Open()); Add("Quit Deskhand", Quit);
         _tray.Menu = m;

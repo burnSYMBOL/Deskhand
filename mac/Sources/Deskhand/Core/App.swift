@@ -22,6 +22,7 @@ final class Live: ObservableObject {
         .init(id: "com.pilotmoon.popclip", name: "PopClip", does: "text"),
         .init(id: "io.fadel.MissionControlPlus", name: "Mission Control Plus", does: "mission"),
         .init(id: "onebadidea.Swift-Quit", name: "Swift Quit", does: "quit"),
+        .init(id: "pl.maketheweb.TopNotch", name: "TopNotch", does: "menubar"), .init(id: "com.apphousekitchen.aldente-pro", name: "AlDente", does: "battery"), .init(id: "software.micropixels.BatFi", name: "BatFi", does: "battery"),
     ]
 
     private(set) var refreshes = 0
@@ -64,6 +65,8 @@ final class Live: ObservableObject {
         for n in [NSWorkspace.didActivateApplicationNotification, NSWorkspace.activeSpaceDidChangeNotification, NSWorkspace.didHideApplicationNotification, NSWorkspace.didUnhideApplicationNotification] {
             tokens.append(w.addObserver(forName: n, object: nil, queue: .main) { _ in SeamDrag.shared.changed() })
         }
+        tokens.append(w.addObserver(forName: NSWorkspace.activeSpaceDidChangeNotification, object: nil, queue: .main) { _ in BlackBar.shared.checkText() })
+        tokens.append(NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main) { _ in if Store.shared.now.blackBar { BlackBar.shared.update() } })
         Pointer.shared.listen()
         waitForPermission()
     }
@@ -89,6 +92,7 @@ enum Engine {
     static func apply() {
         if AX.trusted { Taps.shared.start() }
         HotKeys.shared.update(); TextBar.shared.update(); MissionControl.shared.update(); QuitOnClose.shared.update(); Passes.shared.update(); Firewall.shared.update(); SeamDrag.shared.changed(); Pointer.shared.update()
+        MenuCalendar.shared.update(); Cup.shared.update(); Charge.update(); DispatchQueue.main.async { BlackBar.shared.update() } // after the icons are there
     }
     static func apply(_ old: Prefs, _ new: Prefs) {
         if old.snapOn != new.snapOn || old.hotkeysOn != new.hotkeysOn || old.keys != new.keys || old.lead != new.lead || old.snapSkips != new.snapSkips { HotKeys.shared.update() }
@@ -102,7 +106,12 @@ enum Engine {
         if old.quitOn != new.quitOn { QuitOnClose.shared.update() }
         if old.netOn != new.netOn || old.blocked != new.blocked || old.passes != new.passes { Firewall.shared.update() }
         if old.netOn != new.netOn || old.netStays != new.netStays || old.blocked != new.blocked { Guard.update() }
-        if old.menuIcon != new.menuIcon { AppDelegate.shared.updateMenu() }
+        if old.blackBar != new.blackBar || old.blackRound != new.blackRound || old.blackNotchOnly != new.blackNotchOnly { BlackBar.shared.update() }
+        if old.calendarOn != new.calendarOn || old.calendarText != new.calendarText { MenuCalendar.shared.update(); BlackBar.shared.attach() }
+        if old.awakeIcon != new.awakeIcon { Cup.shared.update(); BlackBar.shared.attach() }
+        if old.awakeScreen != new.awakeScreen { Awake.shared.again() }
+        if old.limitOn != new.limitOn || old.limit != new.limit { Charge.update() }
+        if old.menuIcon != new.menuIcon { AppDelegate.shared.updateMenu(); BlackBar.shared.attach() }
     }
 }
 
@@ -150,7 +159,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         Store.defaults.set(Array(known), forKey: "unityAdded")
     }
 
-    func applicationWillTerminate(_ n: Notification) { if Role.window { return }; Side.shared.close(); Pointer.shared.restore(); Firewall.shared.stop() }
+    func applicationWillTerminate(_ n: Notification) { if Role.window { return }; Side.shared.close(); Awake.shared.stop(); BlackBar.shared.restore(); Pointer.shared.restore(); Firewall.shared.stop() }
 
     func applicationShouldHandleReopen(_ s: NSApplication, hasVisibleWindows: Bool) -> Bool { Role.window ? front(nil) : showWindow(); return false }
 
@@ -186,9 +195,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     /// With the window goes the whole program, and with that every bit of memory it used.
     func windowWillClose(_ n: Notification) { guard Role.window else { return }; Traffic.shared.stop(); KeyRecorder.shared.leave(); DispatchQueue.main.async { WindowSide.shared.finish() } }
 
+    var menuButton: NSStatusBarButton? { item?.button }
     func updateMenu() {
         guard Store.shared.p.menuIcon else { if let item { NSStatusBar.system.removeStatusItem(item) }; item = nil; return }
-        guard item == nil else { return }
+        if let item { item.button?.image = Self.glyph(awake: Awake.shared.now.on); return }
         let i = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         i.button?.image = Self.glyph()
         i.button?.toolTip = "Deskhand"
@@ -196,11 +206,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         item = i
     }
     /// Two windows side by side, the right one raised.
-    static func glyph() -> NSImage {
+    static func glyph(awake: Bool = false) -> NSImage {
         let i = NSImage(size: NSSize(width: 18, height: 18), flipped: false) { _ in
             NSColor.black.set()
             let a = NSBezierPath(roundedRect: NSRect(x: 1.75, y: 3.75, width: 6.5, height: 10.5), xRadius: 1.8, yRadius: 1.8); a.lineWidth = 1.5; a.stroke()
             NSBezierPath(roundedRect: NSRect(x: 10, y: 3, width: 7, height: 12), xRadius: 2.2, yRadius: 2.2).fill()
+            if awake { NSGraphicsContext.current?.compositingOperation = .clear; NSBezierPath(ovalIn: NSRect(x: 9.5, y: -0.5, width: 9, height: 9)).fill(); NSGraphicsContext.current?.compositingOperation = .sourceOver; NSBezierPath(ovalIn: NSRect(x: 11, y: 1, width: 6, height: 6)).fill() } // a dot while the Mac is kept awake
             return true
         }
         i.isTemplate = true
@@ -225,6 +236,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         m.addItem(.separator())
         for f in Page.features { add(f.title, #selector(toggle(_:)), on: Store.shared.p[keyPath: f.key!], tag: f.rawValue) }
         m.addItem(.separator())
+        let am = NSMenu(); Awake.shared.fill(am); let ai = NSMenuItem(title: "Keep awake", action: nil, keyEquivalent: ""); ai.submenu = am; ai.state = Awake.shared.now.on ? .on : .off; m.addItem(ai); m.addItem(.separator())
         add("Open Deskhand…", #selector(open(_:)))
         add("Quit Deskhand", #selector(quit))
     }

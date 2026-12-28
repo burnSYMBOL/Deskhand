@@ -23,7 +23,7 @@ if (args is ["--window", ..])
             {
                 if (step == 0) { Press("Mouse"); step = 1; }
                 else if (step == 1 && !Prefs.Now.BarOn) { Prefs.Set(p => p.Gap = 20); step = 2; } // the main program switched the text bar off
-                else if (step == 2 && WindowSide.Facts.Trouble == "a test") { Input.Paused = true; Prefs.Set(p => p.Gap = 22); w.Close(); t.Stop(); }
+                else if (step == 2 && WindowSide.Facts.Trouble == "a test") { WindowSide.Send("awake", "30"); Input.Paused = true; Prefs.Set(p => p.Gap = 22); w.Close(); t.Stop(); }
             }
             catch (Exception e) { Console.Error.WriteLine(e); Environment.Exit(9); }
         }; t.Start();
@@ -68,6 +68,14 @@ Ok(Places.Swipe(.1, .1, false) == Spot.TopRight && Places.Swipe(-.1, .1, false) 
     string Why(string x) => Backup.Read(x).Problem ?? "fine";
     Ok(Why("hello").Contains("doesn't hold") && Why("{}").Contains("doesn't hold") && Why("[1]").Contains("doesn't hold") && Why("""{"app":"Deskhand","system":"Mac","settings":{}}""").Contains("Mac") && Why("""{"app":"Deskhand"}""").Contains("damaged") && Why("""{"app":"Deskhand","settings":{"Gap":"x"}}""").Contains("damaged"), "other files are turned down");
     var nonsense = Backup.Read("""{"app":"Deskhand","settings":{"Gap":900,"Lead":0,"Accent":"blue","Buttons":[]}}""").Settings; Ok(nonsense is { Gap: 24, Welcomed: true } && nonsense.Lead == Shortcuts.FirstLead && nonsense.Accent == Accent.First && nonsense.Buttons.Count == BarButton.BuiltIn().Count, "nonsense in a file is put right");
+    // Keep awake, startup, services, processes
+    Ok(Awake.Label(90) == "1 hour 30 minutes" && Awake.Label(0) == "Until I turn it off" && Awake.Label(120) == "2 hours" && !Awake.On, "times in words, and off at first"); Awake.Start(60); Ok(Awake.On && Awake.Until > DateTime.UtcNow.AddMinutes(59), "awake for an hour"); Awake.Start(0); Ok(Awake.On && Awake.Until == null, "awake without an end"); Awake.Stop(); Ok(!Awake.On, "and off");
+    Ok(Startup.IsOn(null) && Startup.IsOn([2, 0, 0]) && Startup.IsOn([6]) && !Startup.IsOn([3, 0]) && !Startup.IsOn([7]) && Startup.IsOn(Startup.Note(true, t0)) && !Startup.IsOn(Startup.Note(false, t0)) && Startup.Note(false, t0).Length == 12 && DateTime.FromFileTimeUtc(BitConverter.ToInt64(Startup.Note(false, t0), 4)) == t0, "the same marks as Task Manager");
+    bool There(string x) => x is @"C:\Program Files\Foo Bar\foo.exe" or @"C:\a b\c.exe"; Ok(Startup.ProgramOf("\"C:\\X Y\\z.exe\" -q", There) == @"C:\X Y\z.exe" && Startup.ProgramOf(@"C:\Program Files\Foo Bar\foo.exe /start x", There) == @"C:\Program Files\Foo Bar\foo.exe" && Startup.ProgramOf(@"C:\a b\c -x", There) == @"C:\a b\c.exe" && Startup.ProgramOf(@"C:\n o\p.exe -k", There) == @"C:\n o\p.exe", "finds the program in a command");
+    const string W = @"C:\Windows"; Ok(Startup.IsOwn(@"%SystemRoot%\system32\svchost.exe -k x", W) && Startup.IsOwn(@"\SystemRoot\System32\drivers\a.sys", W) && Startup.IsOwn("system32\\x.exe", W) && Startup.IsOwn("", W) && Startup.IsOwn(@"C:\WINDOWS\x.exe", W) && !Startup.IsOwn("\"C:\\Program Files\\V\\v.exe\" -s", W) && !Startup.IsOwn(@"C:\Windows Tools\v.exe", W), "tells Windows' services from others");
+    string[] ask = ["service", "Näme & \"x\"", "4"]; Ok(Startup.Unpack(Startup.Pack(ask))!.SequenceEqual(ask) && Startup.Pack(ask).All(char.IsAsciiHexDigit) && Startup.Unpack("zz") == null, "requests survive the trip whatever the name"); Ok(Startup.Change(new("wuauserv", "Update", "", 3, true, true), "4")!.Contains("can't be changed"), "services of Windows stay as they are");
+    var gs = Startup.Groups([("a", @"C:\P\a.exe", 1, 2, 10), ("a", @"C:\p\A.exe", 2, 3, 5), ("lsass", null, 3, 0, 1), ("svchost", @"C:\Windows\System32\svchost.exe", 4, 0, 1), ("Deskhand", @"C:\D\Deskhand.exe", 5, 0, 1)], W, @"C:\D\Deskhand.exe");
+    Ok(gs.Count == 4 && gs[0] is { Cpu: 5, Memory: 15, MayQuit: true } && gs[0].Pids.Count == 2 && gs.Skip(1).All(g => !g.MayQuit), "copies count together; Windows and Deskhand itself can't be ended");
     // Whether the cursor matters at all
     List<Seam.Win> pair = [new(1, new(6, 6, 957, 1026)), new(2, new(963, 6, 1914, 1026))];
     Ok(Seam.Any(pair, 6) && !Seam.Any([new(1, new(6, 6, 957, 1026)), new(2, new(1100, 6, 1914, 1026))], 6) && !Seam.Any([pair[0]], 6) && !Seam.Any([], 6), "knows whether windows are side by side"); Ok(!Seam.Any([new(9, new(0, 0, 1920, 1032)), .. pair], 6) && Seam.Any([new(9, new(800, 0, 1200, 500)), .. pair], 6), "a line under another window only counts where it can be seen");
@@ -173,6 +181,8 @@ Dispatcher.UIThread.Post(async () =>
         boxes[0].Text = "YouTube"; boxes[1].Text = "youtube.com/results?search_query={text}"; await Shot("8-editor", ed); Ok(save.IsEnabled, "a full one can"); save.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent)); await Pump(); Ok(Prefs.Now.Buttons.Any(b => b.Name == "YouTube"), "own button added");
         w.Go("Windows"); await Pump(); await Press("Swipe on title bars"); Ok(!Prefs.Now.SwipeOn, "swipe can be switched off"); var again = Prefs.Parse(File.ReadAllText(Prefs.File!)); Ok(!again.SwipeOn && again.Buttons.Any(b => b.Name == "YouTube"), "settings are saved");
         var fl = new Window { Width = 760, Height = 620, Content = new StackPanel { Background = Avalonia.Media.Brushes.Gray, Children = { TextBar.View(BarButton.BuiltIn().Where(b => b.Id != "link").ToList(), _ => { }, true, out _), new Panel { Height = 420, Width = 700, Children = { OtherHalf.View([new(1, "Inbox - Outlook", chrome.Path), new(2, "Quarterly plan and everything about it.docx - Word", ps.Path), new(3, "Notepad", note.Path)], _ => { }) } } } } }; fl.Show(); await Shot("9-floating", fl);
+        var cp = fl.GetVisualDescendants().OfType<Button>().First(b => AutomationProperties.GetName(b) == "Copy"); Ok(cp.Background is not Avalonia.Media.IGradientBrush, "no accent color without the cursor"); var at = cp.TranslatePoint(new(10, 10), fl)!.Value; fl.MouseMove(at); await Pump();
+        Ok(cp.Background is Avalonia.Media.IGradientBrush { GradientStops: var st } && st[1].Color == Accent.Now.Fill, "the accent color under the cursor"); await Shot("9-hover", fl); fl.MouseMove(new(5, 600)); await Pump(); Ok(cp.Background is not Avalonia.Media.IGradientBrush, "and gone again");
         // Online for a while
         w.Go("Internet"); await Pump();
         Prefs.Set(p => { p.NetList = false; p.Block(chrome); }); w.Refresh(); await Pump(); Ok(Prefs.Now.IsCut(chrome), "blocked");
@@ -182,12 +192,19 @@ Dispatcher.UIThread.Post(async () =>
         // Saving and restoring
         var saved = Backup.Write(Prefs.Now, false); double had = Prefs.Now.Gap; Prefs.Set(p => { p.Gap = 2; p.Blocked = []; }); await w.Restore(saved); w.Go("General"); await Pump(); Ok(Prefs.Now.Gap == had && Prefs.Now.IsCut(chrome), "a saved file brings everything back"); await Shot("22-restored");
         await Press("Undo"); Ok(Prefs.Now.Gap == 2 && Prefs.Now.Blocked.Count == 0, "and that can be undone"); await w.Restore("nonsense"); Ok(Prefs.Now.Gap == 2, "a wrong file changes nothing");
+        // Keep awake and startup
+        WindowSide.Facts = new() { Awake = true, AwakeUntil = DateTime.UtcNow.AddHours(1) }; w.Go("Keep awake"); await Pump(); await Press("Keep the screen on too"); Ok(!Prefs.Now.AwakeScreen, "the screen may go dark"); await Shot("23-awake"); WindowSide.Facts = new();
+        Startup.Fake = ([new("Discord", @"C:\P\Discord.exe", "Run", false, true), new("Steam", @"C:\P\Steam.exe", "Run32", true, false)], [new("VendorSync", "Vendor Sync", @"C:\P\V\sync.exe", 2, true, false), new("Old", "Old Updater", @"C:\P\V\old.exe", 4, false, false), new("Dnscache", "DNS Client", @"C:\Windows\System32\svchost.exe", 2, true, true)],
+            [new("Google Chrome", @"C:\P\chrome.exe", [1, 2, 3, 4], 61.4, 2_600_000_000, false, true), new("Spotify", @"C:\P\Spotify.exe", [9], .3, 310_000_000, false, true), new("svchost", @"C:\Windows\System32\svchost.exe", [5], 0, 9_000_000, true, false)]);
+        IEnumerable<string?> Named() => w.GetVisualDescendants().OfType<TextBlock>().Select(t => t.Text); w.Go("Startup"); await Pump(); Ok(Named().Contains("Steam") && Named().Contains("Discord"), "shows what opens with Windows"); await Shot("24-startup");
+        await Press("Processes"); Ok(Named().Contains("4 processes") && Named().Contains("2.4 GB") && !Named().Contains("svchost"), "shows what runs, without Windows' own"); w.RequestedThemeVariant = ThemeVariant.Dark; await Shot("25-processes"); w.RequestedThemeVariant = ThemeVariant.Light;
+        await Press("Services"); Ok(Named().Contains("Vendor Sync") && !Named().Contains("DNS Client"), "shows services of others"); w.GetVisualDescendants().OfType<CheckBox>().First().IsChecked = true; await Pump(); Ok(Named().Contains("DNS Client"), "and Windows' own when asked"); await Shot("26-services");
         // The window as a program of its own
         Prefs.Set(p => { p.MouseOn = false; p.BarOn = true; p.Gap = 4; }); async Task<bool> Until(Func<bool> f) { for (int i = 0; i < 200 && !f(); i++) await Pump(50); return f(); }
         Side.Again = () => new(Environment.ProcessPath!) { ArgumentList = { typeof(Program).Assembly.Location } }; Side.Show(); Ok(Side.Open, "the window starts"); var kid = System.Diagnostics.Process.GetProcessById((int)Side.Pid);
         Ok(await Until(() => Prefs.Now.MouseOn), "a switch in the window reaches the main program"); Prefs.Set(p => p.BarOn = false); Ok(await Until(() => Prefs.Now.Gap == 20), "a change in the main program reaches the window");
         Ok(Prefs.Parse(File.ReadAllText(Prefs.File!)).Gap == 20, "the main program saves it"); Side.Show(); Ok(Side.Pid == kid.Id, "asked for again, there is still one window"); Side.Trouble = "a test"; Side.Tell();
-        Ok(await Until(() => !Side.Open) && kid.HasExited, "closing the window ends its program"); Ok(Prefs.Now.Gap == 22 && Prefs.Now is { MouseOn: true, BarOn: false }, "the last change just before closing isn't lost"); Ok(!Input.Paused, "the shortcuts work again");
+        Ok(await Until(() => !Side.Open) && kid.HasExited, "closing the window ends its program"); Ok(Prefs.Now.Gap == 22 && Prefs.Now is { MouseOn: true, BarOn: false }, "the last change just before closing isn't lost"); Ok(!Input.Paused, "the shortcuts work again"); Ok(Awake.On && Awake.Until != null, "keep awake goes on after the window closes"); Awake.Stop();
     }
     catch (Exception e) { bad++; Console.WriteLine("FAILED: " + e); }
     stop.Cancel();

@@ -294,7 +294,8 @@ struct BarView: View {
     var above = true
     @ObservedObject var state: BarState
     let run: (BarButton) -> Void
-    @State private var over: String?
+    static let top = RGB(0x24262C).color, bottom = RGB(0x060709).color
+    @State var over: String?
     @State private var shown = false
 
     var body: some View {
@@ -302,7 +303,7 @@ struct BarView: View {
             if !above { tip(up: true) }
             HStack(spacing: 0) {
                 ForEach(Array(buttons.enumerated()), id: \.element.id) { i, b in
-                    if i > 0 { Rectangle().fill(.white.opacity(0.28)).frame(width: 1, height: 18) }
+                    if i > 0 { Rectangle().fill(.white.opacity(0.16)).frame(width: 1, height: 18) }
                     Button { run(b) } label: {
                         Group {
                             if [.cut, .copy, .paste].contains(b.kind) { Text(b.name).font(.system(size: 13, weight: .medium)) }
@@ -310,16 +311,16 @@ struct BarView: View {
                         }
                         .foregroundStyle(.white)
                         .padding(.horizontal, 12).frame(height: 34)
-                        .background(over == b.id ? Color.black.opacity(0.24) : .clear)
+                        .background { if over == b.id { LinearGradient(colors: [Accent.now.fill.mix(.white, 0.16).color, Accent.now.fill.color], startPoint: .top, endPoint: .bottom) } }
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain).help(b.name).accessibilityLabel(b.name)
                     .onHover { over = $0 ? b.id : (over == b.id ? nil : over) }
                 }
             }
-            .background(Color.brandDeep)
+            .background { ZStack(alignment: .top) { LinearGradient(colors: [Self.top, Self.bottom], startPoint: .top, endPoint: .bottom); LinearGradient(colors: [.white.opacity(0.2), .white.opacity(0.05)], startPoint: .top, endPoint: .bottom).frame(height: 17) } } // black glass, lit from above
             .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(.white.opacity(0.22), lineWidth: 1))
+            .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(LinearGradient(colors: [.white.opacity(0.4), .white.opacity(0.14)], startPoint: .top, endPoint: .bottom), lineWidth: 1))
             if above { tip(up: false) }
         }
         .fixedSize().focusEffectDisabled()
@@ -332,6 +333,6 @@ struct BarView: View {
         Path { p in
             p.move(to: CGPoint(x: 0, y: up ? 6 : 0)); p.addLine(to: CGPoint(x: 14, y: up ? 6 : 0)); p.addLine(to: CGPoint(x: 7, y: up ? 0 : 6)); p.closeSubpath()
         }
-        .fill(Color.brandDeep).frame(width: 14, height: 6).offset(x: state.nudge)
+        .fill(up ? RGB(0x4A4D55).color : Self.bottom).frame(width: 14, height: 6).offset(x: state.nudge)
     }
 }

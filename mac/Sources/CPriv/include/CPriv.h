@@ -26,3 +26,13 @@ CGWindowID dh_window_id(AXUIElementRef window);
 bool dh_window_elsewhere(CGWindowID window);
 /// The I/O registry ID of the device that made an event, 0 if unknown.
 uint64_t dh_event_sender(CGEventRef event);
+
+// Battery (Limit.m)
+bool dh_limit_supported(void);
+int dh_limit_get(void); // 100 when there is none
+bool dh_limit_set(int percent);
+bool dh_limit_off(void);
+bool dh_limit_once(void); // full this one time
+int dh_charge_switch(void); // whether the chip has a switch for limits under 80: 0, 1 or 2
+int dh_power(int limit, int once); // tells the helper. 1 done, 0 refused, -1 no helper
+bool dh_should_hold(bool holding, int percent, int limit, bool justPluggedIn); // the rule the helper follows (Hold.h)

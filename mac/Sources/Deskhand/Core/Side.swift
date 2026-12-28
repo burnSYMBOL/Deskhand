@@ -12,9 +12,10 @@ struct Facts: Codable, Equatable {
     struct Quit: Codable, Equatable { var name: String, at: Date }
     var trusted = false, taken: [Spot] = [], mice: [String] = [], recent: [Quit] = []
     var stops: [String: Int] = [:], lastStop: [String: Date] = [:], used: [String: Int] = [:]
+    var awake = Awake.State(), limitTrouble: String?
 }
 enum ToWindow: Codable { case prefs(Prefs), facts(Facts), show(String?), stopped(pid_t, String, String, Int) }
-enum ToMain: Codable { case prefs(Prefs), paused(Bool), watching(Bool), trust, quit }
+enum ToMain: Codable { case prefs(Prefs), paused(Bool), watching(Bool), trust, quit, awake(Int?), fullOnce, limitAgain }
 
 /// Lines of JSON over a pipe.
 final class Wire<In: Decodable, Out: Encodable> {
@@ -73,6 +74,9 @@ final class Side {
         case .watching(let on): watching = on; tell()
         case .trust: AX.askForTrust()
         case .quit: quitHere()
+        case .awake(let n): if let n { Awake.shared.start(n) } else { Awake.shared.stop() }
+        case .fullOnce: Charge.once()
+        case .limitAgain: Charge.update()
         }
     }
     /// The settings changed here, for example from the menu.
@@ -83,7 +87,7 @@ final class Side {
         telling = true
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { [self] in
             telling = false
-            var f = Facts(trusted: AX.trusted, taken: HotKeys.shared.taken, mice: Pointer.shared.mice, recent: QuitOnClose.shared.recent.map { .init(name: $0.name, at: $0.at) }, used: Passes.shared.used)
+            var f = Facts(trusted: AX.trusted, taken: HotKeys.shared.taken, mice: Pointer.shared.mice, recent: QuitOnClose.shared.recent.map { .init(name: $0.name, at: $0.at) }, used: Passes.shared.used, awake: Awake.shared.now, limitTrouble: Charge.trouble)
             if watching { f.stops = Firewall.shared.stops; f.lastStop = Firewall.shared.lastStop }
             if f != told { told = f; wire?.send(.facts(f)) }
         }

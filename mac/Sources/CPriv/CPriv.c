@@ -104,3 +104,20 @@ uint64_t dh_event_sender(CGEventRef event) {
     CFRelease(hid);
     return id;
 }
+
+// ---- The charge limit helper ----
+#include "Smc.h"
+#include <xpc/xpc.h>
+int dh_charge_switch(void) { static int k = -1; if (k < 0) { io_connect_t c = dh_smc_open(); k = c ? dh_smc_kind(c) : 0; if (c) IOServiceClose(c); } return k; }
+int dh_power(int limit, int once) {
+    if (access("/Library/LaunchDaemons/com.deskhand.power.plist", F_OK) != 0) return -1;
+    xpc_connection_t c = xpc_connection_create_mach_service("com.deskhand.power", NULL, XPC_CONNECTION_MACH_SERVICE_PRIVILEGED);
+    xpc_connection_set_event_handler(c, ^(xpc_object_t e) {}); xpc_connection_resume(c);
+    xpc_object_t m = xpc_dictionary_create(NULL, NULL, 0); xpc_dictionary_set_int64(m, "limit", limit); xpc_dictionary_set_bool(m, "once", once != 0);
+    __block int done = -1; dispatch_semaphore_t s = dispatch_semaphore_create(0);
+    xpc_connection_send_message_with_reply(c, m, dispatch_get_global_queue(0, 0), ^(xpc_object_t r) { if (xpc_get_type(r) == XPC_TYPE_DICTIONARY) done = xpc_dictionary_get_bool(r, "ok"); dispatch_semaphore_signal(s); });
+    long late = dispatch_semaphore_wait(s, dispatch_time(DISPATCH_TIME_NOW, 5 * NSEC_PER_SEC));
+    int out = late ? -1 : done; xpc_connection_cancel(c); xpc_release(m); return out;
+}
+#include "Hold.h"
+bool dh_should_hold(bool h, int p, int l, bool j) { return dh_hold(h, p, l, j); }

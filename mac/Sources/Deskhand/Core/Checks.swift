@@ -1,8 +1,61 @@
 import AppKit
+import CPriv
 /// Fast checks of everything that can be checked without touching the screen.
 enum Checks {
     static var failed = 0, count = 0
     static func ok(_ c: Bool, _ what: String) { count += 1; if !c { failed += 1; print("FAILED: \(what)") } }
+    /// Menu bar, battery, keeping awake, uninstalling, startup.
+    static func tools() {
+        // Battery
+        ok(dh_should_hold(false, 80, 80, false) && dh_should_hold(true, 78, 80, false) && !dh_should_hold(true, 77, 80, false) && !dh_should_hold(true, 78, 80, true) && !dh_should_hold(false, 78, 80, false) && !dh_should_hold(true, 100, 100, false) && dh_should_hold(false, 95, 60, true), "when the battery is held")
+        ok(Charge.way(80, mac: true, chip: true) == .macOS && Charge.way(75, mac: true, chip: true) == .helper && Charge.way(75, mac: true, chip: false) == .none && Charge.way(90, mac: false, chip: true) == .helper && Charge.way(100, mac: false, chip: false) == .macOS, "who keeps the limit")
+        ok(Admin.quote("it's a \"test\" $(x)") == "'it'\\''s a \"test\" $(x)'", "names can't become commands"); ok(Admin.script(["echo \"a\\b\""], why: "x").contains("\\\"a\\\\b\\\""), "nor end the script early")
+        if let i = Charge.Info.read() { ok((1...100).contains(i.percent) && (1...100).contains(i.health) && (0...80).contains(i.heat), "battery facts make sense: \(i)") }
+        // Awake
+        ok(Awake.label(90) == "1 hour 30 minutes" && Awake.label(0) == "Until I turn it off" && Awake.label(120) == "2 hours", "times in words")
+        func held() -> Bool { let t = Process(), o = Pipe(); t.executableURL = URL(fileURLWithPath: "/usr/bin/pmset"); t.arguments = ["-g", "assertions"]; t.standardOutput = o; try? t.run(); let d = o.fileHandleForReading.readDataToEndOfFile(); return String(decoding: d, as: UTF8.self).split(separator: "\n").contains { $0.contains("pid \(getpid())(") && $0.contains("Deskhand keeps this Mac awake") } }
+        ok(!Awake.shared.now.on && !held(), "sleeps as usual at first"); Awake.shared.start(1); ok(Awake.shared.now.on && held(), "macOS is asked to stay awake"); Awake.shared.start(0); ok(Awake.shared.now.until == nil && held(), "and without an end"); Awake.shared.stop(); ok(!Awake.shared.now.on && !held(), "and may sleep again")
+        // Calendar
+        var c = Calendar(identifier: .gregorian); c.timeZone = TimeZone(identifier: "America/New_York")!; c.firstWeekday = 1; let mar = c.date(from: DateComponents(year: 2026, month: 3, day: 15))!
+        let days = Month(mar, c).days(c); ok(days.count == 42 && c.component(.weekday, from: days[0]) == 1 && Set(days).count == 42 && days.allSatisfy { c.component(.hour, from: $0) == 0 }, "a month with a clock change has every day once")
+        c.firstWeekday = 2; ok(c.component(.weekday, from: Month(mar, c).days(c)[0]) == 2 && Month.names(c).count == 7, "weeks can start on Monday"); ok(c.component(.month, from: Month(mar, c).moved(-3, c).first) == 12, "back over New Year")
+        // Black menu bar
+        let s = BlackBar.shape(width: 100, bar: 30, round: 10); ok(s.contains(CGPoint(x: 50, y: 25)) && s.contains(CGPoint(x: 0.5, y: 9)) && !s.contains(CGPoint(x: 50, y: 5)) && !s.contains(CGPoint(x: 9, y: 2)), "bar with round corners below"); ok(BlackBar.shape(width: 100, bar: 30, round: 0).boundingBox == CGRect(x: 0, y: 0, width: 100, height: 30), "bar without")
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("deskhand-checks-\(getpid())"), fm = FileManager.default; defer { try? fm.removeItem(at: dir) }
+        try? fm.createDirectory(at: dir, withIntermediateDirectories: true); let pic = dir.appendingPathComponent("p.png")
+        let r = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 60, pixelsHigh: 60, bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!; for x in 0..<60 { for y in 0..<60 { r.setColor(NSColor(deviceRed: 1, green: 1, blue: 1, alpha: 1), atX: x, y: y) } }; try? r.representation(using: .png, properties: [:])!.write(to: pic)
+        if let u = BlackBar.copy(pic, size: CGSize(width: 160, height: 100), bar: 20, to: dir), let o = NSBitmapImageRep(data: (try? Data(contentsOf: u)) ?? Data()) { ok(o.pixelsWide == 160 && o.pixelsHigh == 100 && o.colorAt(x: 80, y: 5)!.brightnessComponent < 0.05 && o.colorAt(x: 80, y: 40)!.brightnessComponent > 0.95, "wallpaper copy is black on top only") } else { ok(false, "wallpaper copy") }
+        ok(BlackBar.copy(dir.appendingPathComponent("none.mov"), size: CGSize(width: 10, height: 10), bar: 2, to: dir) == nil, "a video is left alone")
+        // Uninstall: what belongs to an app
+        func app(_ n: String, _ id: String) -> Uninstall.App { var a = Uninstall.App(url: URL(fileURLWithPath: "/Applications/\(n).app"), name: n, bundleID: id); a.names = [n.lowercased()]; return a }
+        let ch = app("Lantern", "com.maker.lantern"), beta: Set = ["com.maker.lantern.beta"]
+        for f in ["com.maker.lantern", "com.maker.lantern.plist", "com.maker.lantern.helper.plist", "AB12CD34EF.com.maker.lantern", "group.com.maker.lantern.shared", "com.maker.lantern.savedState", "com.maker.lantern.1234-5678.plist", "com.maker.Lantern"] { ok(Uninstall.fits(f, ch) == .sure, "\(f) belongs to it") }
+        for f in ["com.maker.lanterns", "com.maker.lanternpro.plist", "com.maker", "com.other.lantern", "Lanterns", "com.maker.lanter", "xcom.maker.lantern"] { ok(Uninstall.fits(f, ch) == nil, "\(f) does not") }
+        ok(Uninstall.fits("com.maker.lantern.beta.plist", ch, others: beta) == nil && Uninstall.fits("com.maker.lantern.plist", ch, others: beta) == .sure, "another version keeps its files"); ok(Uninstall.fits("Lantern", ch) == .likely && Uninstall.fits("Lantern", ch, otherNames: ["lantern"]) == nil && Uninstall.fits("Music", app("Music", "x.y.z")) == nil, "the same name is only a guess")
+        ok(Uninstall.fits("com.apple.finder.plist", app("Odd", "")) == nil && Uninstall.fits("com.plist", app("Odd", "com")) == nil, "an app without a proper ID matches nothing")
+        let lib = URL(fileURLWithPath: "/Library/Caches"); ok(!Uninstall.allowed(lib, ch) && !Uninstall.allowed(URL(fileURLWithPath: "/Library"), ch) && !Uninstall.allowed(URL(fileURLWithPath: "/Library/Caches/../../etc"), ch) && !Uninstall.allowed(URL(fileURLWithPath: "/etc/hosts"), ch) && !Uninstall.allowed(fm.homeDirectoryForCurrentUser.appendingPathComponent("Documents/x"), ch) && Uninstall.allowed(lib.appendingPathComponent("x"), ch) && Uninstall.allowed(ch.url, ch), "only its own places are ever touched")
+        ok(Uninstall.app(URL(fileURLWithPath: "/System/Applications/Mail.app")) == nil && Uninstall.app(URL(fileURLWithPath: "/etc/hosts")) == nil, "apps of macOS are not offered")
+        // The whole way, with an app made up for this
+        let real = fm.homeDirectoryForCurrentUser.appendingPathComponent("Library/Caches"), tag = "com.deskhandcheck.lamp\(getpid())", home = dir.appendingPathComponent("home"), au = dir.appendingPathComponent("Lamp\(getpid()).app")
+        try? fm.createDirectory(at: au.appendingPathComponent("Contents"), withIntermediateDirectories: true); (["CFBundleIdentifier": tag, "CFBundleName": "Lamp"] as NSDictionary).write(to: au.appendingPathComponent("Contents/Info.plist"), atomically: true)
+        for p in ["Library/Preferences/\(tag).plist", "Library/Preferences/com.other.plist", "Library/Application Support/deskhandcheck/lamp\(getpid())/a", "Library/Application Support/deskhandcheck/other/a", "Library/Logs/Lamp\(getpid())/log"] { let u = home.appendingPathComponent(p); try? fm.createDirectory(at: u.deletingLastPathComponent(), withIntermediateDirectories: true); try? Data(count: 9000).write(to: u) }
+        if let a = Uninstall.apps(in: [dir]).first(where: { $0.bundleID == tag }) {
+            let l = Uninstall.leftovers(of: a, among: [a], in: Uninstall.places(home: home).filter { $0.path.hasPrefix(home.path) })
+            ok(l.map(\.url.lastPathComponent).sorted() == ["Lamp\(getpid())", "lamp\(getpid())", "\(tag).plist"].sorted(), "finds exactly its files: \(l.map(\.url.path))"); ok(l.filter { !$0.sure }.map(\.url.lastPathComponent) == ["Lamp\(getpid())"] && l.allSatisfy { $0.size ?? 0 > 0 }, "the guess is marked, sizes are known")
+            let extra = real.appendingPathComponent(tag); try? fm.createDirectory(at: extra, withIntermediateDirectories: true); var asked = 0
+            let d = Uninstall.remove(a, [extra, URL(fileURLWithPath: "/etc/hosts")], ask: { _, _ in asked += 1; return nil })
+            ok(d.moved.count == 2 && !fm.fileExists(atPath: a.url.path) && !fm.fileExists(atPath: extra.path) && d.left.map(\.path) == ["/etc/hosts"] && asked == 0, "moved to the Trash, nothing else: \(d)"); ok(d.moved.allSatisfy { fm.fileExists(atPath: $0.to.path) }, "and still there")
+            ok(Uninstall.undo(d).isEmpty && fm.fileExists(atPath: a.url.path) && fm.fileExists(atPath: extra.path), "and put back"); try? fm.removeItem(at: extra)
+        } else { ok(false, "finds the app") }
+        let mine = Uninstall.apps(); ok(!mine.isEmpty && !mine.contains { $0.bundleID == "com.deskhand.Deskhand" || $0.url.resolvingSymlinksInPath().path.hasPrefix("/System") }, "real apps: \(mine.count)")
+        // Startup
+        ok(Launch.disabled("disabled services = {\n\t\"com.a.b\" => disabled\n\t\"com.c\" => enabled\n\t\"d\" => true\n}") == ["com.a.b", "d"], "reads what is off"); ok(Launch.running("x = {\n services = {\n  412  -  com.a.b\n  0  (pe)  com.c\n }\n 99 - no\n}") == ["com.a.b": 412], "reads what runs")
+        let jl = Launch.job(URL(fileURLWithPath: "/x.plist"), ["Label": "a", "ProgramArguments": ["/Applications/Foo.app/Contents/x", "-y"], "KeepAlive": true], service: false); ok(jl?.app?.path == "/Applications/Foo.app" && jl?.atStart == true && jl?.missing == true && Launch.job(URL(fileURLWithPath: "/x"), [:], service: false) == nil, "reads a job")
+        // Processes
+        let g = Running.groups(Running.parse("  12   501   1.5  2048 /Applications/Foo Bar.app/Contents/MacOS/Foo\n 13 501 2.0 1024 /Applications/Foo Bar.app/Contents/Helper\n 1 0 0.0 99 /sbin/launchd\nbroken\n")); ok(g.count == 2 && g.first { $0.name == "Foo Bar" }?.memory == 3072 * 1024 && g.first { $0.name == "launchd" }?.mayQuit == false, "helpers count with their app")
+        let live = Running.read(); ok(live.contains { $0.system } && live.flatMap(\.procs).allSatisfy { !$0.path.hasPrefix("/usr/libexec") || $0.system } && live.count > 20 && live.flatMap(\.procs).contains { $0.pid == getpid() } && live.first { $0.procs.contains { $0.pid == getpid() } }?.mayQuit == false, "reads what runs now, and never quits itself")
+        let sl = Process(); sl.executableURL = URL(fileURLWithPath: "/bin/sleep"); sl.arguments = ["50"]; try? sl.run(); usleep(200_000); if let one = Running.read().first(where: { $0.procs.contains { $0.pid == sl.processIdentifier } }) { Running.quit(one, force: false) }; usleep(300_000); ok(!sl.isRunning, "a program can be quit"); if sl.isRunning { sl.terminate() }
+    }
     static func run() -> Never {
         let a = CGRect(x: 0, y: 33, width: 1728, height: 1024)
         let l = Spot.left.frame(in: a, gap: 6)!, r = Spot.right.frame(in: a, gap: 6)!, f = Spot.full.frame(in: a, gap: 6)!
@@ -126,6 +179,7 @@ enum Checks {
         ok(Seam.any(in: pair, gap: 6) && !Seam.any(in: [win(1, 6, 39, 855, 1012), win(2, 1000, 39, 700, 1012)], gap: 6) && !Seam.any(in: [win(1, 6, 39, 855, 1012)], gap: 6) && !Seam.any(in: [], gap: 6), "knows whether windows are side by side")
         ok(!Seam.any(in: [win(9, 0, 30, 1728, 1030)] + pair, gap: 6) && Seam.any(in: [win(9, 700, 30, 400, 500)] + pair, gap: 6), "a line under another window only counts where it can be seen"); ok(Seam.any(in: [win(2, 867, 39, 855, 503), win(3, 867, 548, 855, 503)], gap: 6), "one above the other counts too")
 
+        tools()
         let old = Store.read(Data(#"{"gap":12,"netOn":false}"#.utf8))
         ok(old?.gap == 12 && old?.netOn == false && old?.barOn == true, "old settings keep working")
         print(failed == 0 ? "All \(count) checks passed" : "\(failed) of \(count) failed"); exit(failed == 0 ? 0 : 1)

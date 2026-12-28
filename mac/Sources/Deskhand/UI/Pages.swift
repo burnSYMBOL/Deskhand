@@ -17,6 +17,11 @@ struct RootView: View {
                     case .mission: MissionPage()
                     case .quit: QuitPage()
                     case .internet: InternetPage()
+                    case .menubar: MenuBarPage()
+                    case .awake: AwakePage()
+                    case .battery: BatteryPage()
+                    case .uninstall: UninstallPage()
+                    case .startup: StartupPage()
                     case .general: GeneralPage()
                     }
                 }
@@ -28,12 +33,13 @@ struct RootView: View {
 }
 
 struct Sidebar: View {
+    private static let battery = Charge.hasBattery
     @ObservedObject var nav = Nav.shared
     @ObservedObject var store = Store.shared
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
-            ForEach(Page.allCases) { p in
-                if p == .windows || p == .general { Color.clear.frame(height: 10) }
+            ForEach(Page.allCases.filter { $0 != .battery || Shots.on || Self.battery }) { p in
+                if p == .windows || p == .menubar || p == .general { Color.clear.frame(height: 10) }
                 Button { nav.page = p } label: {
                     HStack(spacing: 10) {
                         Image(systemName: p.symbol).font(.system(size: 14, weight: .medium)).frame(width: 20)
@@ -412,7 +418,7 @@ struct GeneralPage: View {
                 Rule()
                 Switch("Show in the menu bar", store.p.menuIcon ? nil : "Open Deskhand again from Applications to see this window", $store.p.menuIcon)
             }
-            Card { Row(title: "Accent color", note: "Also colors the bar next to selected text") { AccentPicker() } }
+            Card { Row(title: "Accent color", note: "Also the button you point at in the text bar") { AccentPicker() } }
             Card {
                 Switch("Keep blocking apps when Deskhand is closed", Guard.settled ? "Also after a restart. macOS lists it under Login Items as Deskhand" : "Move Deskhand to your Applications folder first", $store.p.netStays)
             }

@@ -149,6 +149,9 @@ public sealed class Prefs
     public bool BarOn { get; set; } = true;
     public List<BarButton> Buttons { get; set; } = BarButton.BuiltIn();
     public List<AppRef> BarSkips { get; set; } = [];
+    /// <summary>For how long to keep awake, 0 until it is turned off. Whether it is on is not a setting: it is off whenever Deskhand starts.</summary>
+    public int AwakeMinutes { get; set; }
+    public bool AwakeScreen { get; set; } = true;
     public bool NetOn { get; set; } = true;
     public bool NetNames { get; set; } = true;
     public bool NetList { get; set; }

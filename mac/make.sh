@@ -11,6 +11,7 @@ swift build -c release --arch arm64 2>&1 | grep -E "error|Compiling|Build" | tai
 rm -rf "$OUT"; mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources" "$W/i.iconset"
 cp "$(swift build -c release --arch arm64 --show-bin-path)/Deskhand" "$APP/Contents/MacOS/"
 strip -x "$APP/Contents/MacOS/Deskhand"
+mkdir "$APP/Contents/Helpers"; cp "$(swift build -c release --arch arm64 --show-bin-path)/Power" "$APP/Contents/Helpers/deskhand-power"; strip -x "$APP/Contents/Helpers/deskhand-power"
 swift Tests/Icon.swift "$W/i.png"
 for s in 16 32 128 256 512; do
   sips -z $s $s "$W/i.png" --out "$W/i.iconset/icon_${s}x${s}.png" >/dev/null
@@ -45,6 +46,7 @@ if [ -z "${SIGN:-}" ] && [ -f "$K/deskhand.keychain-db" ]; then
   security list-keychains -d user -s "${LIST[@]}" "$K/deskhand.keychain-db"
   SIGN=$(cat "$K/id"); KEY=(--keychain "$K/deskhand.keychain-db")
 fi
+codesign --force --options runtime --timestamp=none ${KEY[@]+"${KEY[@]}"} --sign "${SIGN:--}" --identifier com.deskhand.power "$APP/Contents/Helpers/deskhand-power"
 codesign --force --options runtime --timestamp=none ${KEY[@]+"${KEY[@]}"} --sign "${SIGN:--}" "$APP"
 codesign --verify --strict "$APP"
 # An Apple Development certificate carries the owner's Apple ID email: never let that out.

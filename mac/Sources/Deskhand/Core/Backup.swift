@@ -30,7 +30,7 @@ struct Backup: Codable {
     /// Someone may have edited the file, so nothing in it may leave Deskhand unusable.
     static func tidy(_ p: Prefs) -> Prefs {
         var p = p
-        p.gap = min(max(p.gap, 0), 24); p.pointerSpeed = min(max(p.pointerSpeed, 0.25), 4); p.passes = []; p.welcomed = true; p.importsOffered = true
+        p.gap = min(max(p.gap, 0), 24); p.pointerSpeed = min(max(p.pointerSpeed, 0.25), 4); p.limit = min(max(p.limit, 20), 100); p.awakeMinutes = min(max(p.awakeMinutes, 0), 1440); p.passes = []; p.welcomed = true; p.importsOffered = true
         if !HotKeys.goodLead(p.lead) { p.lead = HotKeys.firstLead }
         if RGB(p.accent) == nil { p.accent = Accent.first }
         var seen = Set<String>(); p.barButtons = p.barButtons.filter { seen.insert($0.id).inserted }

@@ -37,6 +37,13 @@ enum LiveChecks {
         if what == "links" { linksCheck(); exit(bad == 0 ? 0 : 1) }
         if what == "keys" { keysCheck(); exit(bad == 0 ? 0 : 1) }
         if what == "quietly" { quietCheck(a.count > 3 ? a[3] : ""); exit(bad == 0 ? 0 : 1) }
+        if what == "left" { // only lists what would go, for every app or the ones named
+            let all = Uninstall.apps(), t0 = Date(); var owner: [String: [String]] = [:]
+            for x in all where a.count < 4 || a[3...].contains(x.name) { let l = Uninstall.leftovers(of: x, among: all); print("\(x.name) [\(x.bundleID)]"); for p in l { print(p.sure ? "   + " : "   ? ", p.url.path.replacingOccurrences(of: NSHomeDirectory(), with: "~")); if p.sure { owner[p.url.path, default: []].append(x.name) } } }
+            print("claimed by more than one app:"); for (k, v) in owner where v.count > 1 { print("   ", k, v) }; print(String(format: "%.1f s", Date().timeIntervalSince(t0))); exit(0)
+        }
+        if what == "job" { jobCheck(); exit(bad == 0 ? 0 : 1) }
+        if what == "bar" { barCheck(a.count > 3 ? a[3] : "."); exit(bad == 0 ? 0 : 1) }
         if what == "side" { sideCheck(); exit(bad == 0 ? 0 : 1) }
         if what == "pass" { passCheck(a[3], a[4], a.count > 5 ? a[5] : "links"); exit(bad == 0 ? 0 : 1) }
         if what == "own" { ownCheck(); exit(bad == 0 ? 0 : 1) }
@@ -169,6 +176,33 @@ enum LiveChecks {
         Firewall.shared.stop(); _ = bag
     }
     /// The settings window as a program of its own, used the way a person would.
+    /// A real startup item, made for this. macOS shows a note about it, so this is not part of the fast checks.
+    static func jobCheck() {
+        let tag = "com.deskhandcheck.job\(getpid())"
+        let au2 = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/LaunchAgents/\(tag).plist"); (["Label": tag, "ProgramArguments": ["/bin/sleep", "60"], "RunAtLoad": true] as NSDictionary).write(to: au2, atomically: true)
+        Launch.ctl("bootstrap", "gui/\(getuid())", au2.path); func j() -> Launch.Job? { Launch.jobs(service: false).first { $0.label == tag } }
+        if let a = j() {
+            ok(a.on && a.pid != nil && a.atStart, "a startup item is on and running: \(a)"); ok(Launch.set(a, on: false) == nil, "turned off"); usleep(400_000); ok(j()?.on == false && j()?.pid == nil && FileManager.default.fileExists(atPath: au2.path), "off, and its file is still there"); ok(Launch.set(a, on: true) == nil, "turned on"); usleep(400_000); ok(j()?.on == true && j()?.pid != nil, "and running again")
+        } else { ok(false, "finds a startup item") }
+        Launch.ctl("bootout", "gui/\(getuid())/\(tag)"); try? FileManager.default.removeItem(at: au2)
+    }
+    /// The black menu bar, calendar and cup, for a few seconds in the real menu bar. Needs neither cursor nor permission.
+    static func barCheck(_ dir: String) {
+        func strip() -> CGRect? {
+            (CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] ?? []).first { $0["kCGWindowOwnerPID"] as? Int32 == getpid() && ($0["kCGWindowLayer"] as? Int ?? 0) < 0 }.flatMap { CGRect(dictionaryRepresentation: $0["kCGWindowBounds"] as! CFDictionary) }
+        }
+        func items() -> Int { [MenuCalendar.shared.button, Cup.shared.button, AppDelegate.shared.menuButton].compactMap { $0 }.count }
+        func shot(_ n: String) { let t = Process(); t.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture"); t.arguments = ["-x", "-R\(Int(NSScreen.main!.frame.width) - 900),0,900,420", dir + "/\(n).png"]; try? t.run(); t.waitUntilExit() }
+        let bag = Store.shared.changed.sink { Engine.apply($0, Store.shared.p) }
+        var p = Prefs(); p.snapOn = false; p.mouseOn = false; p.barOn = false; p.mcOn = false; p.quitOn = false; p.netOn = false; p.menuIcon = false; p.blackBar = true; p.blackRound = true; p.calendarOn = true; p.awakeIcon = true
+        let was = NSWorkspace.shared.desktopImageURL(for: NSScreen.main!); Store.shared.p = p; wait(1.5)
+        let s = NSScreen.main!, r = strip(); ok(r?.minY == 0 && r?.width == s.frame.width && r?.height == BlackBar.height(s) + 12, "a black strip lies behind the menu bar: \(r.map { "\($0)" } ?? "none")")
+        ok(items() == 2, "calendar and cup are in the menu bar (\(items()))"); ok(!BlackBar.shared.darkText, "the menu text is white"); ok(NSWorkspace.shared.desktopImageURL(for: s) == was, "the wallpaper was not touched")
+        Cup.shared.press(); wait(0.3); ok(Awake.shared.now.on, "a click on the cup keeps the Mac awake")
+        let m0 = memory(); MenuCalendar.shared.press(); wait(1); ok(NSApp.windows.contains { $0.className.contains("Popover") && $0.isVisible }, "a click on the calendar shows the month"); shot("bar-live"); MenuCalendar.shared.press(); wait(1.2)
+        ok(!NSApp.windows.contains { $0.className.contains("Popover") && $0.isVisible }, "and another hides it"); print(String(format: "         memory %.1f, then %.1f MB", m0, memory()))
+        Cup.shared.press(); ok(!Awake.shared.now.on, "and lets it sleep"); Store.shared.p.blackBar = false; Store.shared.p.calendarOn = false; Store.shared.p.awakeIcon = false; wait(0.8); ok(strip() == nil && items() == 0 && BlackBar.shared.covered == 0, "everything goes when switched off"); _ = bag
+    }
     static func sideCheck() {
         guard AX.trusted else { print("needs Accessibility"); exit(2) }
         let idle = CGEventSource.secondsSinceLastEventType(.hidSystemState, eventType: CGEventType(rawValue: ~0)!); if idle < 60 { print("skipped, the Mac is in use"); exit(3) }

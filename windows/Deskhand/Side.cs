@@ -11,6 +11,8 @@ public sealed class Facts
     /// <summary>How many opens or connections each pass has used.</summary>
     public Dictionary<string, int> Used { get; set; } = [];
     public string? Trouble { get; set; }
+    public bool Awake { get; set; }
+    public DateTime? AwakeUntil { get; set; }
 }
 
 /// <summary>
@@ -29,7 +31,7 @@ public static class Side
 
     public static void Show()
     {
-        if (!_set) { _set = true; Prefs.Changed += () => { if (!_hearing) Send("prefs", Prefs.Now.Text()); }; Input.TakenChanged += Tell; }
+        if (!_set) { _set = true; Prefs.Changed += () => { if (!_hearing) Send("prefs", Prefs.Now.Text()); }; Input.TakenChanged += Tell; Awake.Changed += () => Dispatcher.UIThread.Post(Tell); }
         if (_p is { HasExited: false }) { if (OperatingSystem.IsWindows()) Win.AllowSetForegroundWindow(Pid); Send("show", ""); return; }
         try
         {
@@ -55,6 +57,7 @@ public static class Side
                 case "apply": Send("applied", JsonSerializer.Serialize(await Task.Run(Net.Apply))); Trouble = null; Tell(); break;
                 case "raised": _asked?.TrySetResult(rest == "1"); break;
                 case "quit": App.Quit(); break;
+                case "awake": if (int.TryParse(rest, out int n) && n >= 0) Awake.Start(n); else Awake.Stop(); break;
             }
         }
         catch (Exception e) { Program.Log("From the window: " + e.Message); }
@@ -64,7 +67,7 @@ public static class Side
     {
         if (_p == null || _telling) return;
         _telling = true;
-        DispatcherTimer.RunOnce(() => { _telling = false; var f = JsonSerializer.Serialize(new Facts { Taken = [.. Input.Taken], Used = Passes.Used, Trouble = Trouble }); if (f != _told) { _told = f; Send("facts", f); } }, TimeSpan.FromMilliseconds(50));
+        DispatcherTimer.RunOnce(() => { _telling = false; var f = JsonSerializer.Serialize(new Facts { Taken = [.. Input.Taken], Used = Passes.Used, Trouble = Trouble, Awake = Awake.On, AwakeUntil = Awake.Until }); if (f != _told) { _told = f; Send("facts", f); } }, TimeSpan.FromMilliseconds(50));
     }
     /// <summary>Has the window ask for administrator rights. Windows only shows that question right away for the program in front.</summary>
     public static async Task<bool> Raise(string args)

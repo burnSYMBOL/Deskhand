@@ -12,11 +12,11 @@ using Avalonia.Threading;
 
 namespace Deskhand;
 
-public sealed class MainWindow : Window
+public sealed partial class MainWindow : Window
 {
     internal static readonly (string Name, Func<Prefs, bool> Get, Action<Prefs, bool> Set)[] Features =
         [("Windows", p => p.SnapOn, (p, v) => p.SnapOn = v), ("Mouse", p => p.MouseOn, (p, v) => p.MouseOn = v), ("Text bar", p => p.BarOn, (p, v) => p.BarOn = v), ("Internet", p => p.NetOn, (p, v) => p.NetOn = v)];
-    static readonly (string Name, string Icon)[] Pages = [("Overview", "grid"), ("Windows", "columns"), ("Mouse", "mouse"), ("Text bar", "cursor"), ("Internet", "globe"), ("General", "gear")];
+    static readonly (string Name, string Icon)[] Pages = [("Overview", "grid"), ("Windows", "columns"), ("Mouse", "mouse"), ("Text bar", "cursor"), ("Internet", "globe"), ("Keep awake", "cup"), ("Startup", "bolt"), ("General", "gear")];
     string _page = "Overview"; double _scroll; string? _netTrouble; bool _netBusy; readonly DispatcherTimer _tick;
     NetMap? _map; LinkList? _links; TextBlock? _linkCount; SpeedChart? _speed; TextBlock? _downText, _upText; StackPanel? _netList; string _find = ""; int _reversed; bool _stale, _looking; bool _fwOff;
 
@@ -26,16 +26,16 @@ public sealed class MainWindow : Window
         try { Icon = new WindowIcon(AssetLoader.Open(new Uri("avares://Deskhand/app.ico"))); } catch { }
         _tick = new() { Interval = TimeSpan.FromSeconds(1) }; _tick.Tick += async (_, _) => { if (!_looking && _page == "Internet" && WindowState != WindowState.Minimized && OperatingSystem.IsWindows()) { _looking = true; try { await Task.Run(() => { if (Prefs.Now.NetList) Links.Look(); else Traffic.Look(); }); } catch (Exception e) { Program.Log("Connections: " + e.Message); _tick.Stop(); } finally { _looking = false; } FillNet(); } };
         ActualThemeVariantChanged += (_, _) => Refresh();
-        Opened += (_, _) => { Refresh(); }; Closed += (_, _) => _tick.Stop();
+        Opened += (_, _) => { Refresh(); }; Closed += (_, _) => { _tick.Stop(); _watch.Stop(); }; _watch.Tick += (_, _) => { if (WindowState != WindowState.Minimized) Look(); };
         Activated += (_, _) => { if (_page == "Mouse") Refresh(); }; // back from Windows' settings
         AddHandler(KeyDownEvent, KeyPressed, RoutingStrategies.Tunnel); AddHandler(KeyUpEvent, KeyLetGo, RoutingStrategies.Tunnel);
         Deactivated += (_, _) => { if (_rec != null) { StopRecording(); Refresh(); } }; Closed += (_, _) => { StopRecording(); Input.TakenChanged -= KeysMoved; }; Input.TakenChanged += KeysMoved;
         Refresh();
     }
     /// <summary>News from the main program.</summary>
-    internal void Heard(Facts f) { if (f.Trouble != null) _netTrouble = f.Trouble; if (_page != "Internet" || _netBusy) return; if (f.Trouble != null) Refresh(); else FillNet(); }
+    internal void Heard(Facts f) { if (f.Trouble != null) _netTrouble = f.Trouble; if (_page == "Keep awake") Refresh(); if (_page != "Internet" || _netBusy) return; if (f.Trouble != null) Refresh(); else FillNet(); }
     void KeysMoved() => Dispatcher.UIThread.Post(() => { if (_page == "Windows" && _rec == null) Refresh(); });
-    public void Go(string page) { StopRecording(); _recTrouble = null; _swap = null; _page = page; _scroll = 0; Refresh(); }
+    public void Go(string page) { if (page == "Startup") { _items = null; _startTrouble = null; } StopRecording(); _recTrouble = null; _swap = null; _page = page; _scroll = 0; Refresh(); }
 
     public void Refresh()
     {
@@ -43,8 +43,9 @@ public sealed class MainWindow : Window
         _map = null; _links = null; _speed = null; _netList = null;
         _tick.IsEnabled = _page == "Internet" && Prefs.Now.Welcomed && !Program.Headless; // the only page with something to follow
         if (!Prefs.Now.Welcomed) { Content = Welcome(); return; }
-        Control body = _page switch { "Windows" => WindowsPage(), "Mouse" => MousePage(), "Text bar" => TextPage(), "Internet" => NetPage(), "General" => GeneralPage(), _ => Overview() };
-        if (_page != "Internet")
+        Control body = _page switch { "Windows" => WindowsPage(), "Mouse" => MousePage(), "Text bar" => TextPage(), "Internet" => NetPage(), "Keep awake" => AwakePage(), "Startup" => StartupPage(), "General" => GeneralPage(), _ => Overview() };
+        _watch.IsEnabled = _page == "Startup" && _tab == 1 && !Program.Headless;
+        if (_page is not ("Internet" or "Startup"))
         {
             var s = new ScrollViewer { Content = new Border { Child = body, MaxWidth = 820, Padding = new(28, 24, 28, 28) } };
             double at = _scroll; s.ScrollChanged += (_, _) => _scroll = s.Offset.Y; if (at > 0) Dispatcher.UIThread.Post(() => s.Offset = new(0, at), DispatcherPriority.Loaded);
@@ -64,7 +65,7 @@ public sealed class MainWindow : Window
             var b = Ui.Plain(Ui.Split(Ui.Row(11, Ui.Icon(icon, 16, fg, 1.8), Ui.T(name, 13, on ? FontWeight.SemiBold : FontWeight.Normal, fg)), right), name, () => Go(name));
             b.HorizontalContentAlignment = HorizontalAlignment.Stretch; b.HorizontalAlignment = HorizontalAlignment.Stretch; b.Height = 34; b.Padding = new(11, 0); b.CornerRadius = new(6); b.Background = on ? Ui.B(Ui.Deep) : Brushes.Transparent;
             if (!on) { b.PointerEntered += (_, _) => b.Background = Ui.B(Ui.Line, .8); b.PointerExited += (_, _) => b.Background = Brushes.Transparent; }
-            if (name is "Windows" or "General") b.Margin = new(0, 10, 0, 0);
+            if (name is "Windows" or "Keep awake" or "General") b.Margin = new(0, 10, 0, 0);
             p.Children.Add(b);
         }
         return new Border { Background = Ui.B(Ui.Side), BorderBrush = Ui.B(Ui.Line), BorderThickness = new(0, 0, 1, 0), Child = p };
@@ -363,7 +364,7 @@ public sealed class MainWindow : Window
         if (_before is { } b) file.Children.Add(In(Ui.Notice("info", "Your settings were restored.", Ui.Brand, "Undo", async () => { _before = null; _fileTrouble = null; await Put(b.Settings, b.Login); Refresh(); })));
         static Control In(Control c) { c.Margin = new(12, 0, 12, 12); return c; }
         return Ui.Col(16, Head("General", null), Ui.CardOf(Ui.Option("Open when I sign in", null, StartUp.On, StartUp.Set), Ui.Option("Show an icon by the clock", P.Tray ? null : "Open Deskhand again to see this window", P.Tray, v => Set(p => p.Tray = v, true))),
-            Ui.CardOf(Ui.Line2("Accent color", "Also colors the bar next to selected text", AccentPicker())),
+            Ui.CardOf(Ui.Line2("Accent color", "Also the button you point at in the text bar", AccentPicker())),
             Ui.CardOf(file),
             Ui.Split(Ui.Note("Deskhand " + Program.Version), quit));
     }
