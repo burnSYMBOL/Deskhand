@@ -31,6 +31,14 @@ Ok(Places.Swipe(.1, .1, false) == Spot.TopRight && Places.Swipe(-.1, .1, false) 
     t.Frame([F(0, .4, .4), F(1, .5, .4)]); t.Cancel(); Move(0, -.2); t.Frame([]); Ok(got == null && cancelled == 2 && !t.Active, "a mouse button cancels");
     Move(0, 0); t.Frame([]); Ok(got == null, "resting fingers do nothing"); Ok(asked == 6, "the title bar is looked up once per swipe: " + asked);
 }
+{
+    int slept = 0, reads = 0; Selected a = new("old", default, false), b = new("new", default, true);
+    Selected? Try(params Selected?[] says) { slept = reads = 0; return TextBar.Settle(_ => says[Math.Min(reads++, says.Length - 1)], () => false, ms => slept += ms); }
+    Ok(Try(b) == b && slept == 32, "text that is ready shows after two looks: " + slept); Ok(Try(a, b, b) == b && slept == 48, "never the text that was selected before: " + slept);
+    Ok(Try(null, null, b, b) == b && slept == 64, "an app that is a little slow: " + slept); Ok(Try((Selected?)null) == null && slept == 128, "gives up after 130 ms: " + slept);
+    Ok(TextBar.Settle(_ => b, () => true, _ => { }) == null, "a new click drops the old one");
+    Ok(!SeamDrag.Stale(5000, 4000, 3000) && SeamDrag.Stale(5000, 4000, 3500) && SeamDrag.Stale(9001, 5000, 0), "windows are remembered until something happens");
+}
 Selected S(string x, bool e = false) => new(x, default, e); string Ids(Selected s, bool paste) => string.Join(",", Bar.For(s, BarButton.BuiltIn(), paste).Select(b => b.Id));
 Ok(Ids(S("hi"), true) == "copy,search,translate", "read-only text: " + Ids(S("hi"), true)); Ok(Ids(S("hi", true), false) == "cut,copy,search,translate", "empty clipboard: no paste"); Ok(Ids(S("hi", true), true).StartsWith("cut,copy,paste,"), "editable: all three"); Ok(Ids(S("example.com"), true) == "copy,link,search,translate", "a link gets Open link");
 Ok(S("https://a.com/b?c=1").Link != null && S("www.a.com").Link != null && S("hello").Link == null && S("e.g.").Link == null && S("file:///c:/x").Link == null && S("a b.com").Link == null, "links");

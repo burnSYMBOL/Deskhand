@@ -24,9 +24,11 @@ final class Live: ObservableObject {
         .init(id: "onebadidea.Swift-Quit", name: "Swift Quit", does: "quit"),
     ]
 
+    private(set) var refreshes = 0
     func refresh() {
+        refreshes += 1
         let t = AX.trusted
-        if t != trusted { trusted = t; Engine.apply() }
+        if t != trusted { trusted = t; Engine.apply(); waitForPermission() }
         let ids = Set(NSWorkspace.shared.runningApplications.compactMap(\.bundleIdentifier))
         let r = Self.known.filter { ids.contains($0.id) }
         if r.map(\.id) != rivals.map(\.id) { rivals = r }
@@ -35,6 +37,44 @@ final class Live: ObservableObject {
         let l = SMAppService.mainApp.status == .enabled
         if l != login { login = l }
     }
+    // MARK: macOS says when one of these changes, so nothing here is looked at over and over.
+
+    private var tokens: [Any] = [], waiting: Timer?
+    private let tiling = UserDefaults(suiteName: AppleTiling.domain as String)
+    private final class Watcher: NSObject {
+        let run: () -> Void
+        init(_ r: @escaping () -> Void) { run = r }
+        override func observeValue(forKeyPath k: String?, of o: Any?, change: [NSKeyValueChangeKey: Any]?, context: UnsafeMutableRawPointer?) { DispatchQueue.main.async(execute: run) }
+    }
+    func listen() {
+        // Programs starting and ending, also ones without a Dock icon, which the usual notification leaves out.
+        let apps = Watcher { Live.shared.refresh(); MissionControl.shared.checkDock(); SeamDrag.shared.changed() }
+        NSWorkspace.shared.addObserver(apps, forKeyPath: "runningApplications", options: [], context: nil); tokens.append(apps)
+        let edges = Watcher { Live.shared.refresh(); EdgeDrag.shared.recheck() }
+        for k in AppleTiling.keys { tiling?.addObserver(edges, forKeyPath: k, options: [], context: nil) }; tokens.append(edges)
+        // The permission counts a moment after macOS says it changed.
+        for n in ["com.apple.accessibility.api", "SwipeScrollDirectionDidChangeNotification"] {
+            tokens.append(DistributedNotificationCenter.default().addObserver(forName: .init(n), object: nil, queue: .main) { _ in
+                for t in [0.1, 0.6, 2] { DispatchQueue.main.asyncAfter(deadline: .now() + t) { Live.shared.refresh() } }
+            })
+        }
+        tokens.append(NotificationCenter.default.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) { _ in Live.shared.refresh() })
+        let w = NSWorkspace.shared.notificationCenter
+        tokens.append(w.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { _ in Live.shared.refresh(); Pointer.shared.check(); Firewall.shared.lookAround() })
+        for n in [NSWorkspace.didActivateApplicationNotification, NSWorkspace.activeSpaceDidChangeNotification, NSWorkspace.didHideApplicationNotification, NSWorkspace.didUnhideApplicationNotification] {
+            tokens.append(w.addObserver(forName: n, object: nil, queue: .main) { _ in SeamDrag.shared.changed() })
+        }
+        Pointer.shared.listen()
+        waitForPermission()
+    }
+    /// Only while setting up: nobody should have to wonder whether the switch they just turned on was noticed.
+    private func waitForPermission() {
+        if trusted { waiting?.invalidate(); waiting = nil; return }
+        guard waiting == nil, !tokens.isEmpty else { return }
+        waiting = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { _ in Live.shared.refresh() }
+        waiting?.tolerance = 0.5
+    }
+
     func quit(_ r: Rival) {
         NSRunningApplication.runningApplications(withBundleIdentifier: r.id).forEach { $0.terminate() }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { self.refresh() }
@@ -80,7 +120,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     private var window: NSWindow?
     private var item: NSStatusItem?
     private var bag = Set<AnyCancellable>()
-    private var timer: Timer?
 
     func applicationDidFinishLaunching(_ n: Notification) {
         let me = NSRunningApplication.current
@@ -94,8 +133,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         Engine.apply()
         Guard.takeOver()
         updateMenu()
-        timer = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { _ in Live.shared.refresh(); MissionControl.shared.checkDock(); Pointer.shared.check() }
-        timer?.tolerance = 0.5
+        Live.shared.listen()
         makeMainMenu()
         let atLogin = NSAppleEventManager.shared().currentAppleEvent?.paramDescriptor(forKeyword: keyAEPropData)?.enumCodeValue == keyAELaunchedAsLogInItem
         if !Store.shared.p.welcomed || !atLogin, !CommandLine.arguments.contains("--quiet") { showWindow() }
@@ -109,7 +147,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         Store.defaults.set(Array(known), forKey: "unityAdded")
     }
 
-    func applicationWillTerminate(_ n: Notification) { Pointer.shared.restore() }
+    func applicationWillTerminate(_ n: Notification) { Pointer.shared.restore(); Firewall.shared.stop() }
 
     func applicationShouldHandleReopen(_ s: NSApplication, hasVisibleWindows: Bool) -> Bool { showWindow(); return false }
 

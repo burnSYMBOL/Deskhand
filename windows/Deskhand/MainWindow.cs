@@ -26,7 +26,7 @@ public sealed class MainWindow : Window
         try { Icon = new WindowIcon(AssetLoader.Open(new Uri("avares://Deskhand/app.ico"))); } catch { }
         _tick = new() { Interval = TimeSpan.FromSeconds(1) }; _tick.Tick += async (_, _) => { if (!_looking && _page == "Internet" && WindowState != WindowState.Minimized && OperatingSystem.IsWindows()) { _looking = true; try { await Task.Run(() => { if (Prefs.Now.NetList) Links.Look(); else Traffic.Look(); }); } catch (Exception e) { Program.Log("Connections: " + e.Message); _tick.Stop(); } finally { _looking = false; } FillNet(); } };
         ActualThemeVariantChanged += (_, _) => Refresh();
-        Opened += (_, _) => { Refresh(); if (!Program.Headless) _tick.Start(); }; Closed += (_, _) => _tick.Stop();
+        Opened += (_, _) => { Refresh(); }; Closed += (_, _) => _tick.Stop();
         Activated += (_, _) => { if (_page == "Mouse") Refresh(); }; // back from Windows' settings
         AddHandler(KeyDownEvent, KeyPressed, RoutingStrategies.Tunnel); AddHandler(KeyUpEvent, KeyLetGo, RoutingStrategies.Tunnel);
         Deactivated += (_, _) => { if (_rec != null) { StopRecording(); Refresh(); } }; Closed += (_, _) => { StopRecording(); Input.TakenChanged -= KeysMoved; }; Input.TakenChanged += KeysMoved;
@@ -39,6 +39,7 @@ public sealed class MainWindow : Window
     {
         Ui.Dark = ActualThemeVariant == ThemeVariant.Dark; Background = Ui.B(Ui.Page);
         _map = null; _links = null; _speed = null; _netList = null;
+        _tick.IsEnabled = _page == "Internet" && Prefs.Now.Welcomed && !Program.Headless; // the only page with something to follow
         if (!Prefs.Now.Welcomed) { Content = Welcome(); return; }
         Control body = _page switch { "Windows" => WindowsPage(), "Mouse" => MousePage(), "Text bar" => TextPage(), "Internet" => NetPage(), "General" => GeneralPage(), _ => Overview() };
         if (_page != "Internet")

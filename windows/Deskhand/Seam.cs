@@ -51,7 +51,7 @@ static class SeamDrag
 {
     sealed class Part { public nint Id; public Box From, Now; public bool First; public int Least; }
     static readonly Lock Gate = new();
-    static Seam? _seam; static int _start, _goal, _done; static bool _busy, _ended, _hover; static long _looked; static List<Part> _parts = [];
+    static Seam? _seam; static int _start, _goal, _done; static bool _busy, _ended, _hover; static long _looked, _taken = -9999, _change; static List<Seam.Win> _known = []; static List<Part> _parts = [];
 
     static List<Seam.Win> Windows()
     {
@@ -72,11 +72,24 @@ static class SeamDrag
         }, 0);
         return l;
     }
-    static Seam? At(Win.Point p)
+    /// <summary>Something happened that may have moved a window: a click, another app in front, a window put away.</summary>
+    public static void Changed() => Volatile.Write(ref _change, Environment.TickCount64);
+    /// <summary>Whether to ask Windows for every window again, which is slow. Windows also change by themselves, so what is remembered never gets old.</summary>
+    internal static bool Stale(long now, long taken, long change) => taken < change + 600 || now - taken > 4000;
+    static Seam? Near(Win.Point p)
+    {
+        long now = Environment.TickCount64;
+        if (Stale(now, _taken, Volatile.Read(ref _change))) (_known, _taken) = (Windows(), now);
+        var s = At(p, _known);
+        if (s != null && now - _taken > 400) { (_known, _taken) = (Windows(), now); s = At(p, _known); } // be sure before showing it
+        return s;
+    }
+    static Seam? At(Win.Point p, List<Seam.Win>? known = null)
     {
         Win.GetDpiForMonitor(Win.MonitorFromPoint(p, 2), 0, out var dpi, out _); double k = Math.Max(96, dpi) / 96.0;
-        return Seam.Find(p.X, p.Y, Windows(), Prefs.Now.Gap * k, k);
+        return Seam.Find(p.X, p.Y, known ?? Windows(), Prefs.Now.Gap * k, k);
     }
+    static int _asking;
     static bool On => Prefs.Now is { SnapOn: true, SeamOn: true };
 
     /// <summary>True keeps the click from the app. Hold a key (Alt, unless changed) to size just the one window.</summary>
@@ -106,7 +119,8 @@ static class SeamDrag
         long t = Environment.TickCount64;
         if (t - _looked < (_hover ? 50 : 150) || !On || Win.GetAsyncKeyState(1) < 0) return;
         _looked = t;
-        Task.Run(() => { var s = At(p); lock (Gate) { _hover = s != null; if (_seam != null) return; } if (s != null) SeamLine.Show(s, 0); else SeamLine.Hide(); });
+        if (Interlocked.Exchange(ref _asking, 1) != 0) return; // one look at a time
+        Task.Run(() => { Seam? s; try { s = Near(p); } finally { Volatile.Write(ref _asking, 0); } lock (Gate) { _hover = s != null; if (_seam != null) return; } if (s != null) SeamLine.Show(s, 0); else SeamLine.Hide(); });
     }
     public static bool Up()
     {

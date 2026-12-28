@@ -107,6 +107,7 @@ final class Snapper {
     }
 
     func act(_ spot: Spot, on window: AX? = nil, offerOther: Bool = true) {
+        SeamDrag.shared.changed()
         queue.async { [self] in
             if spot == .pair { pair(); return }
             guard let w = window ?? Self.focused() else { return }

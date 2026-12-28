@@ -23,6 +23,18 @@ final class D: NSObject, NSApplicationDelegate, WKNavigationDelegate {
             func go(_ u: String) { s.dataTask(with: URL(string: u + "?\(UInt32.random(in: 0...UInt32.max))")!) { d, _, _ in DispatchQueue.main.async { say(d.map { $0.count > 0 ? "got \($0.count)" : "nothing" } ?? "stopped"); DispatchQueue.main.asyncAfter(deadline: .now() + 0.02) { go(u) } } }.resume() }
             for u in ["https://example.com/", "https://www.apple.com/robots.txt", "https://www.cloudflare.com/robots.txt", "https://www.wikipedia.org/robots.txt"] { go(u) }
         }
+        // Quiet for a while, then one try: by name, by address and through a helper program in turn.
+        if CommandLine.arguments.contains("quiet") {
+            func go(_ n: Int) {
+                let u = ["https://example.com/", "https://1.1.1.1/robots.txt", "https://www.apple.com/robots.txt"][n % 3] + "?\(UInt32.random(in: 0...UInt32.max))"
+                func end(_ got: Int) { DispatchQueue.main.async { say(got > 0 ? "got \(got) try \(n)" : "stopped \(n)"); DispatchQueue.main.asyncAfter(deadline: .now() + 3) { go(n + 1) } } }
+                if n % 4 == 3 {
+                    let t = Process(), o = Pipe(); t.executableURL = URL(fileURLWithPath: "/usr/bin/curl"); t.arguments = ["-s", "-m", "3", u]; t.standardOutput = o; try? t.run()
+                    DispatchQueue.global().async { end(o.fileHandleForReading.readDataToEndOfFile().count) }
+                } else { let c = URLSessionConfiguration.ephemeral; c.timeoutIntervalForRequest = 2; c.timeoutIntervalForResource = 2; URLSession(configuration: c).dataTask(with: URL(string: u)!) { d, _, _ in end(d?.count ?? 0) }.resume() }
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 4) { go(0) }
+        }
         if CommandLine.arguments.contains("web") {
             let c = WKWebViewConfiguration(); c.websiteDataStore = .nonPersistent(); let v = WKWebView(frame: .init(x: 0, y: 0, width: 300, height: 200), configuration: c); v.navigationDelegate = self; web = v
             windows[0].contentView!.addSubview(v); v.load(URLRequest(url: URL(string: "https://example.com/?\(getpid())")!, timeoutInterval: 5))
@@ -34,5 +46,7 @@ final class D: NSObject, NSApplicationDelegate, WKNavigationDelegate {
     // Says no the first time, so that another quitting app on this Mac can't hide whether Deskhand asked too.
     func applicationShouldTerminate(_ s: NSApplication) -> NSApplication.TerminateReply { asks += 1; say("asked to quit \(asks)"); return .terminateCancel }
 }
+// With its own logging off, so that only the kernel can tell on it.
+if CommandLine.arguments.contains("quiet"), getenv("OS_ACTIVITY_MODE") == nil { setenv("OS_ACTIVITY_MODE", "disable", 1); var a = CommandLine.arguments.map { strdup($0) } + [nil]; execv(Bundle.main.executablePath!, &a) }
 signal(SIGTERM) { _ in exit(0) }
 let d = D(); NSApplication.shared.delegate = d; NSApp.setActivationPolicy(.regular); NSApp.run()

@@ -11,7 +11,8 @@
     <Description>Deskhand</Description>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <BuiltInComInteropSupport>true</BuiltInComInteropSupport>
-    <TieredPGO>true</TieredPGO>
+    <!-- Ready to run and not packed: the program opens faster, and Windows can load only the parts it needs. -->
+    <TieredPGO>false</TieredPGO>
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="Avalonia" Version="12.2.1" />

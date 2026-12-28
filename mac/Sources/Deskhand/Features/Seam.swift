@@ -67,6 +67,9 @@ final class SeamDrag {
     private var parts: [Part] = [], fancy: [AX] = []
     private let watch = DispatchQueue(label: "seam", qos: .userInitiated)
     private var looked = 0.0, hovering = false
+    private var known: [(win: Seam.Win, covers: Bool)] = [], taken = -100.0 // the windows as they were a moment ago, only used on `watch`
+    private var change = 0.0 // when something last happened that may have moved a window
+    private(set) var lists = 0
 
     static func windows() -> [(win: Seam.Win, covers: Bool)] {
         let me = ProcessInfo.processInfo.processIdentifier, screens = NSScreen.screens.map(\.frame.size)
@@ -112,11 +115,19 @@ final class SeamDrag {
         guard t - looked > (hovering ? 0.05 : 0.15), Self.on else { return }
         looked = t
         watch.async { [self] in
-            let s = Seam.find(at: p, in: Self.windows(), gap: Store.shared.now.gap)
+            lock.lock(); let c = change; lock.unlock()
+            let gap = Store.shared.now.gap
+            // Asking for every window is slow, so remember them until something happens. Windows also change by themselves, so not for too long.
+            if taken < c + 0.6 || t - taken > 4 { list(t) }
+            var s = Seam.find(at: p, in: known, gap: gap)
+            if s != nil, t - taken > 0.4 { list(t); s = Seam.find(at: p, in: known, gap: gap) } // be sure before showing it
             lock.lock(); let dragging = seam != nil; hovering = s != nil; lock.unlock()
             if !dragging { DispatchQueue.main.async { if let s { SeamLine.shared.show(s, by: 0) } else { SeamLine.shared.hide() } } }
         }
     }
+    private func list(_ t: Double) { known = Self.windows(); taken = t; lists += 1 }
+    /// Windows may have moved: a click, another app in front, another desktop.
+    func changed() { lock.lock(); change = ProcessInfo.processInfo.systemUptime; lock.unlock() }
     func stop() { DispatchQueue.main.async { SeamLine.shared.hide() } }
 
     // MARK: On the snapping queue

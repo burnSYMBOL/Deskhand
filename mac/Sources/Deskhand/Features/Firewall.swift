@@ -1,20 +1,28 @@
 import AppKit
 import CPriv
+import dnssd
 
 /// Keeps chosen apps off the internet by closing each connection the moment it opens.
 /// No password, no system extension: it only touches processes that belong to the signed-in user.
+///
+/// It sleeps until macOS says that some program is connecting. Two things say so: the connection watcher reports ordinary sockets, and the
+/// kernel's own log names the program behind every connection made with Apple's networking library, which the watcher can't see.
+/// Only then does it look, 200 times a second for a moment, because an app that is cut off tries again within milliseconds.
 final class Firewall {
     static let shared = Firewall()
     private let queue = DispatchQueue(label: "net", qos: .userInteractive)
     private var watching = false
-    private var fast: DispatchSourceTimer?
-    private var known = Set<pid_t>()           // every process looked at so far
-    private var targets: [pid_t: Target] = [:] // running processes of blocked apps
+    private let reports = Reports()
+    private var fast: DispatchSourceTimer?, until: UInt64 = 0 // the looks after a report, and when they end
+    private var hearing = false // whether reports come in; without them it has to keep looking
+    private var targets: [pid_t: Target] = [:] // blocked processes that connected a moment ago
     private var rules: [(id: String, prefix: String)] = []
-    private var tick = 0, quick = false
-    private var young: [pid_t: UInt64] = [:]  // new processes, and until when to keep checking them
-    private var listed: [pid_t] = [] // the process list as it was last time
+    private var tick = 0, pace = 0 // milliseconds between looks
+    private var young: [pid_t: UInt64] = [:] // new processes that connected before saying who they work for, and until when to ask
+    private var busy: NSObjectProtocol?
     private struct Target { let app: String; var channels = 0 }
+    /// How many looks were taken. For the checks.
+    private(set) var looks = 0
 
     /// How often each blocked app was stopped since Deskhand started. Read on the main thread.
     private(set) var stops: [String: Int] = [:]
@@ -25,19 +33,22 @@ final class Firewall {
         let p = Store.shared.now
         let r = p.netOn ? p.blocked.map { (id: $0.id, prefix: $0.path) } : []
         queue.async { [self] in
-            rules = r; known = []; targets = [:]; listed = []; young = [:]; quick = false
-            fast?.cancel(); fast = nil
-            guard !rules.isEmpty else { return }
+            rules = r; targets = [:]; young = [:]
+            guard !rules.isEmpty else { rest(); return }
             if !watching { watching = dh_watch_connections(queue) { [weak self] in self?.connection($0! as NSDictionary) } }
-            scan(cutNew: true)
-            let t = DispatchSource.makeTimerSource(flags: .strict, queue: queue)
-            t.schedule(deadline: .now(), repeating: .milliseconds(40), leeway: .milliseconds(5))
-            t.setEventHandler { [weak self] in self?.step() }
-            t.resume(); fast = t
+            // Without this macOS may answer late to save power, as it does for apps that have no window open.
+            if busy == nil { busy = ProcessInfo.processInfo.beginActivity(options: [.userInitiatedAllowingIdleSystemSleep, .latencyCritical], reason: "Blocking") }
+            reports.start(on: queue, heard: { [weak self] in self?.reported($0) }, state: { [weak self] in self?.hearing = $0; self?.everything() })
+            everything()
         }
     }
 
-    func stop() { queue.sync { rules = []; targets = [:]; fast?.cancel(); fast = nil } }
+    func lookAround() { queue.async { self.everything() } }
+    func stop() { queue.sync { rules = []; targets = [:]; young = [:]; rest() } }
+    private func rest() {
+        fast?.cancel(); fast = nil; hearing = false; reports.stop()
+        if let busy { ProcessInfo.processInfo.endActivity(busy) }; busy = nil
+    }
 
     static func path(_ pid: pid_t) -> String {
         var b = [CChar](repeating: 0, count: 4096)
@@ -56,62 +67,84 @@ final class Firewall {
         return rules.first { Self.matches(p, $0.prefix) }?.id
     }
 
-    /// Finds processes that started since last time.
-    private func scan(cutNew: Bool) {
+    /// Looks at every process once: when blocking starts, and whenever a report may have been missed.
+    private func everything() {
+        guard !rules.isEmpty else { return }
         var pids = [pid_t](repeating: 0, count: 4096)
         let n = Int(proc_listallpids(&pids, Int32(pids.count * 4)))
-        guard n > 0 else { return }
-        let list = Array(pids[0..<min(n, pids.count)])
-        let time = DispatchTime.now().uptimeNanoseconds
-        // A process starts out under the name of the one that launched it, and says who it works for a moment later.
-        for (pid, until) in young {
-            if targets[pid] == nil, let id = rule(for: pid) { target(pid, id, cutNew) }
-            if targets[pid] != nil || time > until { young[pid] = nil }
-        }
-        if list == listed { return } // nothing started or ended
-        listed = list
-        let now = Set(list.filter { $0 > 1 })
-        for pid in now.subtracting(known) {
-            if let id = rule(for: pid) { target(pid, id, cutNew) } else if !known.isEmpty { young[pid] = time + 2_000_000_000 } // the first look only finds ones that settled long ago
-        }
-        for gone in known.subtracting(now) { targets[gone] = nil; young[gone] = nil }
-        known = now
+        for pid in pids[0..<max(0, min(n, pids.count))] where pid > 1 { if targets[pid] == nil, let id = rule(for: pid) { target(pid, id) } }
+        look(for: 2)
     }
-    private func target(_ pid: pid_t, _ id: String, _ cutNew: Bool) {
+    private func target(_ pid: pid_t, _ id: String) {
         targets[pid] = Target(app: id)
-        if cutNew { cut(pid, id, count: dh_scan(pid, true).inet > 0) }
+        cut(pid, id, count: dh_scan(pid, true).inet > 0)
     }
 
-    /// Runs 200 times a second while a blocked app is running (under 2 microseconds for each), and 25 times a second otherwise.
+    /// The kernel said that this process is connecting.
+    private func reported(_ pid: pid_t?) {
+        guard !rules.isEmpty else { return }
+        guard let pid else { everything(); return } // some reports got lost
+        if let id = rule(for: pid) { if targets[pid] == nil { target(pid, id) } else { dh_cut(pid) }; look(for: 0.4) } else { wait(for: pid) }
+    }
+    /// A process starts out under the name of the one that launched it, and says who it works for a moment later.
+    private func wait(for pid: pid_t) {
+        guard pid > 1, pid != getpid(), young[pid] == nil, let age = Self.age(pid), age < 2 else { return }
+        young[pid] = DispatchTime.now().uptimeNanoseconds + 500_000_000; look(for: 0.5) // it is running already, so this can't take long
+    }
+    private static func age(_ pid: pid_t) -> Double? {
+        var i = proc_bsdinfo(); let size = Int32(MemoryLayout<proc_bsdinfo>.size)
+        guard proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &i, size) == size else { return nil }
+        return max(0, Date().timeIntervalSince1970 - Double(i.pbi_start_tvsec) - Double(i.pbi_start_tvusec) / 1e6)
+    }
+
+    private func look(for seconds: Double) {
+        until = max(until, DispatchTime.now().uptimeNanoseconds + UInt64(max(0, seconds) * 1e9))
+        guard fast == nil else { hurry(); return }
+        let t = DispatchSource.makeTimerSource(flags: .strict, queue: queue)
+        pace = 0; defer { hurry() }
+        t.setEventHandler { [weak self] in self?.step() }
+        fast = t; t.resume()
+    }
+    /// Finding out who a new program works for can go slower than stopping a blocked one.
+    private func hurry() {
+        let want = targets.isEmpty && hearing ? 20 : 5
+        if want != pace { pace = want; fast?.schedule(deadline: .now(), repeating: .milliseconds(want), leeway: .microseconds(500)) }
+    }
     private func step() {
-        tick &+= 1
-        if !quick || tick % 4 == 0 { scan(cutNew: true) }
-        if quick == targets.isEmpty {
-            quick.toggle()
-            fast?.schedule(deadline: .now(), repeating: .milliseconds(quick ? 5 : 40), leeway: quick ? .microseconds(500) : .milliseconds(5))
+        tick &+= pace == 20 ? 4 - tick % 4 : 1; looks &+= 1
+        let now = DispatchTime.now().uptimeNanoseconds, deep = tick % 20 == 0
+        if tick % 4 == 0 {
+            for (pid, end) in young {
+                if let id = rule(for: pid) { young[pid] = nil; target(pid, id); look(for: 0.4) } else if now > end { young[pid] = nil }
+            }
+            if !hearing, tick % 8 == 0 { // nobody tells: find new processes the slow way
+                var pids = [pid_t](repeating: 0, count: 4096)
+                let n = Int(proc_listallpids(&pids, Int32(pids.count * 4))), list = Set(pids[0..<max(0, min(n, pids.count))])
+                for pid in list.subtracting(known) where pid > 1 { if let id = rule(for: pid) { if targets[pid] == nil { target(pid, id) } } else if !known.isEmpty { wait(for: pid) } }
+                for pid in known.subtracting(list) { targets[pid] = nil }
+                known = list
+            }
         }
-        guard quick else { if !pending.isEmpty { flush() }; return }
-        let deep = tick % 20 == 0
         for (pid, t) in targets {
             let f = dh_scan(pid, deep)
-            // A channel is a connection made with Apple's networking library, which the watcher below can't see. Cut on every look:
-            // an app reconnects within milliseconds, so the number of channels alone doesn't show that there is a new one.
+            // Cut on every look: an app reconnects within milliseconds, so the number of channels alone doesn't show that there is a new one.
             if f.channels > 0 || deep && f.inet > 0 { cut(pid, t.app, count: Int(f.channels) > t.channels) }
             if Int(f.channels) != t.channels { targets[pid]?.channels = Int(f.channels) }
         }
         if deep { flush() }
+        if hearing, now > until { fast?.cancel(); fast = nil; targets = [:]; young = [:]; known = []; flush() } // quiet again: back to sleep
     }
+    private var known = Set<pid_t>() // only used while no reports come in
 
     private func connection(_ d: NSDictionary) {
         guard !rules.isEmpty else { return }
         let real = (d["processID"] as? NSNumber)?.int32Value ?? 0, acting = (d["epid"] as? NSNumber)?.int32Value ?? 0
         for pid in Set([real, acting]) where pid > 1 {
-            let id = targets[pid]?.app ?? rule(for: pid)
-            guard let id else { continue }
-            if targets[pid] == nil { targets[pid] = Target(app: id); known.insert(pid) }
             if let a = d["remoteAddress"] as? Data, Self.isLoopback(a) { continue }
+            guard let id = rule(for: pid) else { wait(for: pid); continue }
+            if targets[pid] == nil { targets[pid] = Target(app: id) }
             let tcp = (d["provider"] as? String ?? "").hasPrefix("TCP")
-            cut(pid, id, count: tcp)
+            cut(pid, id, count: tcp); look(for: 0.4)
             if let a = d["remoteAddress"] as? Data, let (host, port) = Links.read(a), port != 0 { DispatchQueue.main.async { Traffic.shared.stopped(pid, tcp ? "TCP" : "UDP", host, port) } }
         }
     }
@@ -134,6 +167,67 @@ final class Firewall {
         DispatchQueue.main.async {
             for (k, v) in p { self.stops[k, default: 0] += v; self.lastStop[k] = Date() }
         }
+    }
+}
+
+/// Listens to what the kernel writes down whenever a program connects, with Apple's own `log`. Costs nothing while nobody connects.
+final class Reports {
+    private var task: Process?, buffer = Data(), wanted = false, up = false, pause = 5.0, run = 0
+    private var heard: (pid_t?) -> Void = { _ in }, state: (Bool) -> Void = { _ in }
+    private var queue = DispatchQueue.main
+    // The kernel names the program behind every connection; the name service does so a little earlier, when the program looks up an address.
+    static let filter = #"(process == "kernel" AND eventMessage CONTAINS "flow_entry_alloc") OR (process == "mDNSResponder" AND eventMessage CONTAINS[c] " start -- " AND eventMessage CONTAINS "client pid")"#
+
+    /// Everything below happens on the queue given here. `heard` gets nil when some reports were lost.
+    func start(on q: DispatchQueue, heard h: @escaping (pid_t?) -> Void, state s: @escaping (Bool) -> Void) {
+        queue = q; heard = h; state = s; wanted = true
+        if task == nil { listen() } else if up { s(true) }
+    }
+    func stop() { wanted = false; up = false; run += 1; task?.terminate(); task = nil }
+
+    private func listen() {
+        guard wanted, task == nil else { return }
+        run += 1; buffer = Data()
+        let t = Process(), out = Pipe(), mine = run
+        t.executableURL = URL(fileURLWithPath: "/usr/bin/log")
+        t.arguments = ["stream", "--style", "compact", "--level", "default", "--predicate", Self.filter]
+        t.standardOutput = out; t.standardError = out; t.standardInput = FileHandle.nullDevice
+        out.fileHandleForReading.readabilityHandler = { [weak self] h in
+            let d = h.availableData
+            if d.isEmpty { h.readabilityHandler = nil }
+            self?.queue.async { if self?.run == mine { d.isEmpty ? self?.ended() : self?.feed(d) } }
+        }
+        do { try t.run(); task = t; ask(mine, 0) } catch { ended() }
+    }
+    /// `log` doesn't say when it has begun to listen. So have the name service look up this Mac itself, which stays inside the Mac, until that is reported.
+    private func ask(_ mine: Int, _ n: Int) {
+        guard run == mine, !up else { return }
+        if n > 40 { ended(); return }
+        var q: DNSServiceRef?
+        if DNSServiceGetAddrInfo(&q, 0, UInt32.max, DNSServiceProtocol(kDNSServiceProtocol_IPv4), "localhost", { _, _, _, _, _, _, _, _ in }, nil) == kDNSServiceErr_NoError { DNSServiceRefDeallocate(q) }
+        queue.asyncAfter(deadline: .now() + 0.25) { [weak self] in self?.ask(mine, n + 1) }
+    }
+    /// Only an administrator may listen, and macOS could end it. Until it works again the blocking goes on by looking all the time.
+    private func ended() {
+        run += 1; up = false; task?.terminate(); task = nil; state(false)
+        queue.asyncAfter(deadline: .now() + pause) { [weak self] in self?.listen() }
+        pause = min(pause * 2, 600)
+    }
+    private func feed(_ d: Data) {
+        buffer.append(d)
+        while let i = buffer.firstIndex(of: 10) {
+            let line = String(decoding: buffer[buffer.startIndex..<i], as: UTF8.self)
+            buffer.removeSubrange(buffer.startIndex...i)
+            if line.contains("client pid: \(getpid()) ") { if !up { up = true; pause = 5; state(true) }
+            } else if line.contains("flow_entry_alloc") || line.contains("client pid") { Self.pids(line).forEach(heard) } else if line.contains("dropped") { heard(nil) }
+        }
+    }
+    /// The programs a line may be about: "proc Name(50316) nx_port", or "proc com.apple.WebKit(50742)Name nx_port" for a helper working for Name.
+    /// A name may hold a number in brackets too, so every one of them counts.
+    static func pids(_ line: String) -> [pid_t] {
+        if let r = line.range(of: "client pid: ") { return pid_t(line[r.upperBound...].prefix { $0.isNumber }).map { [$0] } ?? [] }
+        guard line.contains("flow_entry_alloc"), let a = line.range(of: " proc "), let b = line.range(of: " nx_port", options: .backwards), a.upperBound < b.lowerBound else { return [] }
+        return line[a.upperBound..<b.lowerBound].split(separator: "(").dropFirst().compactMap { p in p.firstIndex(of: ")").flatMap { pid_t(p[..<$0]) } }.filter { $0 > 1 }
     }
 }
 
@@ -166,7 +260,7 @@ final class Traffic: ObservableObject {
         }
         do { try t.run(); task = t } catch { task = nil }
     }
-    func stop() { task?.terminate(); task = nil }
+    func stop() { task?.terminate(); task = nil; found = [:]; bytes = [:]; who = [:]; owner = [:]; buffer = Data(); links = []; apps = [:] }
 
     private func feed(_ d: Data) {
         buffer.append(d)

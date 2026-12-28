@@ -38,6 +38,8 @@ enum Checks {
         p.quitOn = false; ok(!QuitOnClose.shouldQuit("com.apple.TextEdit", path: "", p), "off is off")
 
         ok(Firewall.matches("/Applications/A.app/Contents/MacOS/A", "/Applications/A.app") && !Firewall.matches("/Applications/A.app2/x", "/Applications/A.app"), "path match"); ok(!Firewall.matches("", "/Applications/A.app"), "unknown path is not blocked")
+        func entry(_ who: String) -> [pid_t] { Reports.pids("2026 Df kernel[0:3e02828] SK[6]: flow_entry_alloc               fe \"0 proc \(who) nx_port 3 flow_uuid F6 (7)") }
+        ok(entry("ip(50316)") == [50316] && entry("com.apple.WebKit(50742)Check") == [50742] && entry("My App (2)(50316)").contains(50316) && entry("kernel_task(0)claude") == [] && Reports.pids("mDNSResponder[478:3e] [R1] getaddrinfo start -- flags: 0xC, client pid: 50234 (com.apple.WebKi), de") == [50234] && Reports.pids("Timestamp Ty Process[PID:TID]") == [], "reads who connects from the system's reports")
         ok(Firewall.isLoopback(Data([16, 2, 0, 80, 127, 0, 0, 1])) && !Firewall.isLoopback(Data([16, 2, 0, 80, 8, 8, 8, 8])), "loopback")
         ok(Traffic.parse("Google Chrome H.812,,5120,900,")?.pid == 812 && Traffic.parse("time,,bytes_in,bytes_out,") == nil, "nettop line")
 

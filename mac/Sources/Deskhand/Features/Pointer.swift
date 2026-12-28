@@ -43,8 +43,24 @@ final class Pointer {
     private static let boot: String = { var t = timeval(), n = MemoryLayout<timeval>.size; sysctlbyname("kern.boottime", &t, &n, nil, 0); return "\(t.tv_sec)" }()
 
     func update() { queue.async { self.set = [:]; self.apply() } }
-    /// Every two seconds: a mouse may have been plugged in, or the Mac may have woken up.
-    func check() { let p = Store.shared.now; if p.mouseOn, p.pointerSpeed != 1 || Nav.shared.page == .mouse { queue.async { self.apply() } } }
+    /// A mouse came or went, or the Mac woke up.
+    func check() { queue.async { self.apply() } }
+    private var port: IONotificationPortRef?
+    /// Has macOS say when a mouse is plugged in, connected or taken away.
+    func listen() {
+        guard port == nil, let p = IONotificationPortCreate(kIOMainPortDefault) else { return }
+        port = p; IONotificationPortSetDispatchQueue(p, queue)
+        for kind in [kIOFirstMatchNotification, kIOTerminatedNotification] {
+            var i: io_iterator_t = 0
+            IOServiceAddMatchingNotification(p, kind, IOServiceMatching("IOHIDDevice"), { _, i in
+                Pointer.drain(i)
+                // It takes a moment before a new mouse can be told anything.
+                for t in [0.3, 1.5, 4] { Pointer.shared.queue.asyncAfter(deadline: .now() + t) { Pointer.shared.apply() } }
+            }, nil, &i)
+            Self.drain(i) // the ones already there; the next one is only announced after this
+        }
+    }
+    private static func drain(_ i: io_iterator_t) { while case let s = IOIteratorNext(i), s != 0 { IOObjectRelease(s) } }
 
     private func apply() {
         let p = Store.shared.now, speed = p.mouseOn ? p.pointerSpeed : 1, all = services()

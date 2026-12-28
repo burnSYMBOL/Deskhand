@@ -34,6 +34,16 @@ One small app for windows, scrolling, selected text and internet access. Two nat
     Deskhand --live <what> <test app> <log>                # real windows; only starts when the Mac has been idle for a minute
     dotnet windows/tools/Checks/bin/Release/net10.0/Checks.dll <folder>   # logic, clicks and page pictures, off-screen
 
+## What it does while nothing happens
+
+Nothing: there are no routine checks. macOS and Windows say when a program starts, a mouse is plugged in, the permission or a setting changes, or a window may have moved.
+
+- **Blocking on the Mac** sleeps until something connects. The connection watcher reports ordinary sockets, and the kernel's log (`log stream`, `flow_entry_alloc`) names the program behind every connection made with Apple's networking library, about a millisecond after it opens. Deskhand then looks 200 times a second until 0.4 seconds after the last report. If the log can't be read (only administrators may), it keeps looking all the time instead, so blocking never depends on it.
+- **While permission is missing** it looks every 2 seconds whether it has been given. That ends for good once it has.
+- `--live quietly <test app>` proves that there are no routine checks and that memory doesn't add up; `--live rest <test app> <log>` measures processor use; `--live net <test app> <log> quiet` has a silent app connect now and then while Deskhand sleeps.
+
+The Windows program is neither packed nor compiled at start, which makes the file larger (about 145 MB) and lets it open about twice as fast.
+
 ## Limits
 
 - Mac blocking works by cutting an app's connections as they open. `--live net <test app> <log> hammer` proves it against an app that never stops trying: run `netoff` beside it for comparison. It can't stop programs that run as the system, and it may also cut an app's connections to this same Mac.

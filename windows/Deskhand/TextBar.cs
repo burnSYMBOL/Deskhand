@@ -21,6 +21,7 @@ static class TextBar
         Worker = new Thread(() => { foreach (var a in Work.GetConsumingEnumerable()) try { a(); } catch (Exception e) { Program.Log("Text bar: " + e.Message); } }) { IsBackground = true, Name = "text" };
         if (OperatingSystem.IsWindows()) Worker.SetApartmentState(ApartmentState.MTA);
         Worker.Start();
+        if (OperatingSystem.IsWindows()) Work.Add(Reader.Warm); // the first time takes a while, so not when a bar is waiting for it
     }
 
     // These two run inside the mouse hook, so they only take notes.
@@ -35,14 +36,27 @@ static class TextBar
         Work.Add(() =>
         {
             bool beam = OnText(); // looked at right away, before the cursor moves on
-            Thread.Sleep(130);
-            if (mine != _ticket) return;
             var f = Win.GetForegroundWindow(); var pid = Win.Pid(f);
             if (pid == Environment.ProcessId || Prefs.Lists(Prefs.Now.BarSkips, Win.PathOf(pid))) return;
-            if (Reader.Read(x, y, beam, Win.Class(f)) is not { } s) return;
+            var kind = Win.Class(f);
+            if (Settle(last => Reader.Read(x, y, beam && last, kind), () => mine != _ticket, Thread.Sleep) is not { } s || mine != _ticket) return;
             bool paste = Clip.HasSomething;
             Dispatcher.UIThread.Post(() => { if (mine == _ticket) Show(s, paste); });
         });
+    }
+    /// <summary>An app needs a moment to select the text, some more than others. Takes the answer once it is the same twice, and after 130 ms whatever there is.</summary>
+    internal static Selected? Settle(Func<bool, Selected?> read, Func<bool> dropped, Action<int> sleep)
+    {
+        Selected? before = null; long began = Stopwatch.GetTimestamp(); int waited = 0;
+        while (true)
+        {
+            sleep(16); waited += 16;
+            if (dropped()) return null;
+            bool last = waited >= 128 || Stopwatch.GetElapsedTime(began).TotalMilliseconds >= 130;
+            var s = read(last);
+            if (last || s?.Text != null && s == before) return s;
+            before = s;
+        }
     }
     static unsafe bool OnText() { var i = new Win.CursorInfo { Size = sizeof(Win.CursorInfo) }; return Win.GetCursorInfo(ref i) && i.Cursor == Win.LoadCursorW(0, 32513); }
 
@@ -152,6 +166,7 @@ static class TextBar
         static CUIAutomation? _ui;
         static readonly string[] Consoles = ["ConsoleWindowClass", "CASCADIA_HOSTING_WINDOW_CLASS", "mintty", "PuTTY"];
 
+        public static void Warm() => _ui ??= new CUIAutomation();
         public static Selected? Read(int x, int y, bool beam, string window)
         {
             bool knew = false;

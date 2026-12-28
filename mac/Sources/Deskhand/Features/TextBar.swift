@@ -77,19 +77,21 @@ final class TextBar {
     private var downAt = CGPoint.zero
     private var ticket = 0
     private let queue = DispatchQueue(label: "textbar", qos: .userInitiated)
-    private let voice = NSSpeechSynthesizer()
+    private lazy var voice = NSSpeechSynthesizer() // loads a lot, so only once something is read out
+    private var front: Any?
 
     func update() {
         monitors.forEach(NSEvent.removeMonitor); monitors = []
+        if let front { NSWorkspace.shared.notificationCenter.removeObserver(front) }; front = nil
         hide()
         guard Store.shared.now.barOn, AX.trusted else { return }
         let m = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .leftMouseUp, .rightMouseDown, .keyDown, .scrollWheel, .flagsChanged]) { [weak self] e in self?.event(e) }
         if let m { monitors.append(m) }
-        monitors.append(NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main) { [weak self] n in
+        front = NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main) { [weak self] n in
             self?.hide()
             // Apps built on Electron only describe their text once they are asked to.
             if let a = n.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication { self?.wake(a) }
-        })
+        }
         if let a = NSWorkspace.shared.frontmostApplication { wake(a) }
     }
     private func wake(_ a: NSRunningApplication) {
@@ -104,7 +106,7 @@ final class TextBar {
         case .leftMouseDown: downAt = p; hide()
         case .leftMouseUp:
             let dragged = hypot(p.x - downAt.x, p.y - downAt.y) > 5
-            if dragged || e.clickCount >= 2 { look(at: p, after: 0.14) }
+            if dragged || e.clickCount >= 2 { look(at: p, after: 0.02) }
         case .flagsChanged:
             if Store.shared.now.barKeyboard, wantsKeys, !e.modifierFlags.contains(.shift), !e.modifierFlags.contains(.command) { wantsKeys = false; look(at: nil, after: 0.2) }
         case .keyDown:
@@ -123,7 +125,14 @@ final class TextBar {
               !Store.shared.now.barSkips.contains(where: { $0.matches(id: app.bundleIdentifier, path: app.bundleURL?.path) }) else { return }
         let pid = app.processIdentifier, point = p ?? NSScreen.flip(NSEvent.mouseLocation), beam = Self.onText
         queue.asyncAfter(deadline: .now() + after) {
-            var s = Selection.read(near: point, pid: pid)
+            var s = Selection.read(near: point, pid: pid), n = 0
+            // An app needs a moment to select the text, some more than others. Take the answer once it is the same twice.
+            while p != nil, n < 6 {
+                n += 1; usleep(20_000)
+                let next = Selection.read(near: point, pid: pid)
+                if let a = s, let b = next, a.text == b.text, a.frame == b.frame { break }
+                s = next
+            }
             // The app gives no text away: show the basic buttons if its own Copy command says something is selected.
             if s == nil, beam, p != nil, Self.menuAllows("C", pid: pid) {
                 let field = AX(pid: pid).child("AXFocusedUIElement")

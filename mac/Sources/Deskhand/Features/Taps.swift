@@ -32,6 +32,7 @@ final class Taps {
         switch type {
         case .tapDisabledByTimeout, .tapDisabledByUserInput:
             if let tap { CGEvent.tapEnable(tap: tap, enable: true) }
+            DispatchQueue.main.async { Live.shared.refresh() } // perhaps the permission was taken away
             return pass
         case .scrollWheel:
             if Smooth.isOurs(e) { return pass }
@@ -39,6 +40,7 @@ final class Taps {
         case .mouseMoved:
             MissionControl.shared.moved(e.location); SeamDrag.shared.moved(e.location)
         case .leftMouseDown:
+            SeamDrag.shared.changed()
             if MissionControl.shared.down(e.location, alt: Store.shared.now.mcKey.held(e.flags)) { return nil }
             Smooth.shared.stop()
             if SeamDrag.shared.down(e.location, alone: Store.shared.now.seamKey.held(e.flags)) { return nil }
@@ -47,6 +49,7 @@ final class Taps {
             if SeamDrag.shared.dragged(e.location) { return nil }
             EdgeDrag.shared.dragged(e.location)
         case .leftMouseUp:
+            SeamDrag.shared.changed()
             if MissionControl.shared.up() || SeamDrag.shared.up() { return nil }
             EdgeDrag.shared.up(e.location)
         default: break

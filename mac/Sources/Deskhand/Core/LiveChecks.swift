@@ -36,6 +36,7 @@ enum LiveChecks {
         let a = CommandLine.arguments
         if what == "links" { linksCheck(); exit(bad == 0 ? 0 : 1) }
         if what == "keys" { keysCheck(); exit(bad == 0 ? 0 : 1) }
+        if what == "quietly" { quietCheck(a.count > 3 ? a[3] : ""); exit(bad == 0 ? 0 : 1) }
         if what == "own" { ownCheck(); exit(bad == 0 ? 0 : 1) }
         guard AX.trusted, a.count >= 5 else { print("needs Accessibility and a test app"); exit(2) }
         log = a[4]
@@ -50,7 +51,7 @@ enum LiveChecks {
         Store.shared.p = p
         Engine.apply()
         wait(0.4)
-        let c = NSWorkspace.OpenConfiguration(); c.createsNewApplicationInstance = true; c.arguments = [log] + (what == "net" || what == "netoff" ? ["web"] + (a.contains("hammer") ? ["hammer"] : []) : [])
+        let c = NSWorkspace.OpenConfiguration(); c.createsNewApplicationInstance = true; c.arguments = [log] + (what == "net" || what == "netoff" ? a.contains("quiet") ? ["quiet", "web"] : ["web"] + (a.contains("hammer") ? ["hammer"] : []) : [])
         c.activates = !["net", "netoff", "rest"].contains(what)
         var t: NSRunningApplication?
         NSWorkspace.shared.openApplication(at: URL(fileURLWithPath: a[3]), configuration: c) { x, _ in DispatchQueue.main.async { t = x } }
@@ -71,6 +72,11 @@ enum LiveChecks {
         case "rest": restCheck(ref)
         case "quit": quitCheck()
         default:
+            if a.contains("quiet") {
+                let l = Firewall.shared.looks; wait(40); let g = said("got"), n = g + said("stopped")
+                ok(what == "net" ? g == 0 && n > 5 : g > n / 2 && n > 5, "one try now and then: \(g) of \(n) got through \(lines("got"))"); if what == "net" { print("    looks a second:", (Firewall.shared.looks - l) / 40, " tries stopped:", Firewall.shared.stops) }
+                ok(said("web loaded") == (what == "net" ? 0 : 1), "web page"); break
+            }
             wait(a.contains("hammer") ? 10 : 4); print("   ", Dictionary(grouping: lines("web"), by: { $0 }).mapValues(\.count))
             if a.contains("hammer") { let g = said("got"); print("    downloads tried:", said("got") + said("stopped") + said("nothing"), "stopped:", said("stopped")); ok(what == "net" ? g == 0 : g > 20, "\(g) downloads got through") }; ok(said("web loaded") == (what == "net" ? 0 : 1), what == "net" ? "a web page in a blocked app does not load" : "the same page loads when not blocked"); if what == "net" { print("    tries stopped:", Firewall.shared.stops) }
         }
@@ -238,10 +244,42 @@ enum LiveChecks {
         click(CGPoint(x: f.midX, y: f.maxY - 60)); wait(0.6); ok(!TextBar.shared.isShowing, "a plain click shows nothing")
     }
 
+    /// The memory it holds, as Activity Monitor counts it, in MB.
+    static func memory() -> Double {
+        var i = task_vm_info_data_t(), n = mach_msg_type_number_t(MemoryLayout<task_vm_info_data_t>.size / 4)
+        _ = withUnsafeMutablePointer(to: &i) { p in p.withMemoryRebound(to: integer_t.self, capacity: Int(n)) { task_info(mach_task_self_, task_flavor_t(TASK_VM_INFO), $0, &n) } }
+        return Double(i.phys_footprint) / 1_048_576
+    }
+    /// macOS tells about changes, nothing is looked at while nothing happens, and closing the window gives its memory back.
+    static func quietCheck(_ app: String) {
+        func wake() -> Int { var i = task_power_info_data_t(), n = mach_msg_type_number_t(MemoryLayout<task_power_info_data_t>.size / 4); _ = withUnsafeMutablePointer(to: &i) { p in p.withMemoryRebound(to: integer_t.self, capacity: Int(n)) { task_info(mach_task_self_, task_flavor_t(TASK_POWER_INFO), $0, &n) } }; return Int(i.task_interrupt_wakeups) }
+        var p = Prefs(); p.menuIcon = false; p.netOn = false; func m(_ s: String) { print("    \(s): \(String(format: "%.1f", memory())) MB") }
+        m("start"); Store.shared.p = p; m("settings"); Taps.shared.start(); wait(0.3); m("taps"); HotKeys.shared.update(); m("keys"); TextBar.shared.update(); m("bar"); MissionControl.shared.update(); wait(0.5); m("mission"); QuitOnClose.shared.update(); wait(1); m("quit"); Pointer.shared.update(); wait(0.3); m("pointer")
+        for on in [false, true, false, true] { p.snapOn = on; p.mouseOn = on; p.barOn = on; p.mcOn = on; p.quitOn = on; let o = Store.shared.p; Store.shared.p = p; Engine.apply(o, p); wait(0.2) }; ok(true, "every feature goes off and on again")
+        Engine.apply(); Live.shared.refresh(); wait(0.5); m("all"); Live.shared.listen(); wait(5); m("listening");
+        var n = Live.shared.refreshes, w = wake(); wait(12)
+        ok(Live.shared.refreshes == n, "no routine checks in 12 seconds: \(Live.shared.refreshes - n)"); print("    wake-ups a second:", String(format: "%.1f", Double(wake() - w) / 12))
+        n = Live.shared.refreshes; let t = Process(); t.executableURL = URL(fileURLWithPath: "/usr/bin/open"); t.arguments = ["-g", "-n", app, "--args", "/dev/null", "web"]; try? t.run(); wait(2)
+        ok(Live.shared.refreshes > n, "hears that an app started"); n = Live.shared.refreshes
+        let c = NSRunningApplication.runningApplications(withBundleIdentifier: "com.deskhand.check"); c.forEach { kill($0.processIdentifier, SIGKILL) }; wait(1.5); ok(!c.isEmpty && Live.shared.refreshes > n, "hears that it ended")
+        // The rest needs the app's own loop, which is what throws things away.
+        var before = 0.0, open = 0.0, first = 0.0, t0 = 0.5
+        func step(_ wait: Double, _ f: @escaping () -> Void) { DispatchQueue.main.asyncAfter(deadline: .now() + t0, execute: f); t0 += wait }
+        step(0) { before = memory() }
+        for round in 0..<3 {
+            step(1) { AppDelegate.shared.showWindow() }
+            for x in Page.allCases { step(0.4) { Nav.shared.page = x } }
+            step(0) { open = max(open, memory()); NSApp.windows.first { $0.title == "Deskhand" }?.performClose(nil) }
+            step(0.2) {}; t0 += 3
+            step(0) { let m = memory(); if round == 0 { first = m }; print(String(format: "    opened %d times: %.0f MB before, %.0f with the window, %.0f after closing it", round + 1, before, open, m)); if round == 2 { ok(m < 45 && m < first + 3, "opening the window again and again doesn't add up"); exit(bad == 0 ? 0 : 1) } }
+        }
+        NSApp.run()
+    }
+
     /// Processor use with nothing going on.
     static func restCheck(_ ref: AppRef) {
         func used() -> Double { var r = rusage(); getrusage(RUSAGE_SELF, &r); return Double(r.ru_utime.tv_sec + r.ru_stime.tv_sec) + Double(r.ru_utime.tv_usec + r.ru_stime.tv_usec) / 1e6 }
-        func measure(_ n: String, _ limit: Double) { wait(1.5); let a = used(); wait(12); let x = (used() - a) / 12 * 100; ok(x < limit, "\(n): \(String(format: "%.2f", x))% of one core") }
+        func measure(_ n: String, _ limit: Double) { wait(4.5); let a = used(), l = Firewall.shared.looks; wait(12); let x = (used() - a) / 12 * 100; ok(x < limit, "\(n): \(String(format: "%.2f", x))% of one core, \((Firewall.shared.looks - l) / 12) looks a second") }
         measure("every feature on", 1)
         Store.shared.p.netOn = true; Store.shared.p.blocked = [AppRef(name: "None", path: "/Applications/None.app", bundleID: "none")]; Firewall.shared.update()
         measure("a blocked app that isn't running", 1.5)

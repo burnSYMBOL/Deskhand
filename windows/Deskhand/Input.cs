@@ -6,7 +6,7 @@ namespace Deskhand;
 static unsafe class Input
 {
     static nint _hwnd, _hook; static Thread? _thread;
-    static readonly Win.Proc Proc = WndProc; static readonly Win.HookProc Hook = Mouse; static readonly Win.EventProc Front = (_, _, _, _, _, _, _) => { try { SetKeys(); } catch (Exception e) { Program.Log("Shortcuts: " + e.Message); } }; // kept here so they are never collected
+    static readonly Win.Proc Proc = WndProc; static readonly Win.HookProc Hook = Mouse; static readonly Win.EventProc Front = (_, ev, _, _, _, _, _) => { SeamDrag.Changed(); try { if (ev == 3) SetKeys(); } catch (Exception e) { Program.Log("Shortcuts: " + e.Message); } }; // kept here so they are never collected
     static readonly Dictionary<nint, Pad?> Pads = [];
     static SwipeTracker? _swipe; static nint _target; static long _quietUntil, _lastFrame;
     public static bool HasTouchpad { get; private set; }
@@ -40,6 +40,7 @@ static unsafe class Input
             if (_hook == 0) Program.Log("Mouse input is not available: " + Marshal.GetLastWin32Error());
             SetKeys();
             if (Win.SetWinEventHook(3, 3, 0, Front, 0, 0, 0) == 0) Program.Log("Can't tell which app is in front."); // another window came to the front
+            Win.SetWinEventHook(0x0A, 0x17, 0, Front, 0, 0, 0); // a window was moved, sized, put away or brought back
             while (Win.GetMessageW(out var m, 0, 0, 0) > 0) Win.DispatchMessageW(ref m);
         }
         catch (Exception e) { Program.Log("Input stopped: " + e); }
@@ -108,8 +109,8 @@ static unsafe class Input
                 TextBar.Hide();
                 if (Smooth.Scroll((short)(e->Data >> 16), m == Win.WM_MOUSEHWHEEL, (e->Flags & 3) != 0, e->Pt)) return 1;
             }
-            else if (m is Win.WM_LBUTTONDOWN or Win.WM_RBUTTONDOWN) { _swipe?.Cancel(); Smooth.Stop(); if (m == Win.WM_LBUTTONDOWN && SeamDrag.Down(e->Pt)) { TextBar.Hide(); return 1; } TextBar.Down(e->Pt.X, e->Pt.Y, e->Time); }
-            else if (m == Win.WM_LBUTTONUP) { if (SeamDrag.Up()) return 1; TextBar.Up(e->Pt.X, e->Pt.Y, e->Time); }
+            else if (m is Win.WM_LBUTTONDOWN or Win.WM_RBUTTONDOWN) { SeamDrag.Changed(); _swipe?.Cancel(); Smooth.Stop(); if (m == Win.WM_LBUTTONDOWN && SeamDrag.Down(e->Pt)) { TextBar.Hide(); return 1; } TextBar.Down(e->Pt.X, e->Pt.Y, e->Time); }
+            else if (m == Win.WM_LBUTTONUP) { SeamDrag.Changed(); if (SeamDrag.Up()) return 1; TextBar.Up(e->Pt.X, e->Pt.Y, e->Time); }
         }
         return Win.CallNextHookEx(0, code, w, l);
     }
