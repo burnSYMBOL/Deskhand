@@ -21,6 +21,7 @@ public static class Program
     public static int Main(string[] args)
     {
         if (args is ["--firewall", var pipe]) return Net.Helper(pipe);
+        if (args is ["--service"]) return Once.Serve();
         if (args is ["--change", var change]) return Startup.Perform(change);
         if (args is ["--fix-wheel"]) return Wheel.Fix();
         if (args is ["--after", var before]) Updater.After(before); // an update: the one before has to end first

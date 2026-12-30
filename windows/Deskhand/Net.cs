@@ -88,19 +88,36 @@ static class Net
             var p = Prefs.Now; var o = Make(p);
             if (!o.Listens && !_watching && !_left && Active() is { } have && have.SetEquals(o.Now.Select(w => w.Path))) return null;
             if (_pipe is not { IsConnected: true } && await StartHelper() is { } no) return no;
-            var said = _answer = new(TaskCreationOptions.RunContinuationsAsynchronously);
-            await _out!.WriteLineAsync(JsonSerializer.Serialize(o)); await _out.FlushAsync();
-            var answer = await said.Task.WaitAsync(TimeSpan.FromSeconds(60));
+            var answer = await Tell(JsonSerializer.Serialize(o));
             if (answer == "ok") (_watching, _left) = (o.Listens, false); return answer == "ok" ? null : answer ?? "The firewall helper stopped.";
         }
         catch (Exception e) { Program.Log("Firewall: " + e); _pipe?.Dispose(); _pipe = null; return "Windows Firewall could not be changed: " + e.Message; }
+        finally { Gate.Release(); }
+    }
+    static async Task<string?> Tell(string line)
+    {
+        var said = _answer = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        await _out!.WriteLineAsync(line); await _out.FlushAsync(); return await said.Task.WaitAsync(TimeSpan.FromSeconds(60));
+    }
+    /// <summary>Whether Windows asks for permission only once, or each time. A helper that already has the rights sets it up without another question.</summary>
+    public static async Task<string?> AskOnce(bool on)
+    {
+        if (Program.Window) return await WindowSide.Once(on);
+        await Gate.WaitAsync();
+        try
+        {
+            if (_pipe is not { IsConnected: true } && await StartHelper() is { } no) return no;
+            var answer = await Tell(Deskhand.Once.Order(on)); if (!_watching) { _pipe?.Dispose(); _pipe = null; } // nobody needs it now
+            return answer == "ok" ? null : answer ?? "The firewall helper stopped.";
+        }
+        catch (Exception e) { Program.Log("Asking once: " + e); _pipe?.Dispose(); _pipe = null; return "That didn't work: " + e.Message; }
         finally { Gate.Release(); }
     }
     internal static Order Make(Prefs p)
     {
         bool ask = p.AskOn && p.NetOn; var links = new List<Counted>(); var opens = new List<Opened>(); var used = Passes.Used;
         if (p.NetOn) foreach (var x in p.Passes) if (p.Blocked.FirstOrDefault(a => a.Id == x.App) is { } a) { if (x.Links is { } n) links.Add(new(x.Id, n - used.GetValueOrDefault(x.Id), Rules(a))); else if (x.Opens != null) opens.Add(new(x.Id, a.Path)); }
-        return new(Wanted(p), p.Passes.Count > 0 || ask ? Wanted(p, true) : null, ask ? p.AskKnown : null, links, opens, p.LogOn);
+        return new(Wanted(p), p.Passes.Count > 0 || ask ? Wanted(p, true) : null, ask ? [.. p.AskKnown, .. Environment.ProcessPath is { } me ? new[] { Newcomer.Key(me) } : []] : null, links, opens, p.LogOn);
     }
     /// <summary>What the helper has to block now, and what once Deskhand has closed (null when that is the same); the programs that are known; and what it has to count and note.</summary>
     internal sealed record Order(List<Rule> Now, List<Rule>? After, List<string>? Known, List<Counted>? Links = null, List<Opened>? Opens = null, bool Log = false)
@@ -121,8 +138,16 @@ static class Net
         var name = "Deskhand-" + Guid.NewGuid().ToString("N");
         // This side owns the pipe and only the person signed in may open it (administrators always can).
         _pipe = new NamedPipeServerStream(name, PipeDirection.InOut, 1, PipeTransmissionMode.Byte, PipeOptions.Asynchronous);
-        if (!(Side.Open ? await Side.Raise(name) : Raise(name))) { _pipe.Dispose(); _pipe = null; return "Nothing was changed, because Windows was not given permission."; }
-        await _pipe.WaitForConnectionAsync(new CancellationTokenSource(TimeSpan.FromSeconds(60)).Token);
+        bool quiet = Deskhand.Once.Start(name);
+        if (!quiet && !(Side.Open ? await Side.Raise(name) : Raise(name))) { _pipe.Dispose(); _pipe = null; return "Nothing was changed, because Windows was not given permission."; }
+        try { await _pipe.WaitForConnectionAsync(new CancellationTokenSource(TimeSpan.FromSeconds(quiet ? 15 : 60)).Token); }
+        catch (OperationCanceledException) when (quiet)
+        {
+            Program.Log("The helper service didn't answer, so asking instead."); quiet = false; // never stuck because of it
+            _pipe.Dispose(); name = "Deskhand-" + Guid.NewGuid().ToString("N"); _pipe = new NamedPipeServerStream(name, PipeDirection.InOut, 1, PipeTransmissionMode.Byte, PipeOptions.Asynchronous);
+            if (!(Side.Open ? await Side.Raise(name) : Raise(name))) { _pipe.Dispose(); _pipe = null; return "Nothing was changed, because Windows was not given permission."; }
+            await _pipe.WaitForConnectionAsync(new CancellationTokenSource(TimeSpan.FromSeconds(60)).Token);
+        }
         var mine = _pipe; var from = new StreamReader(mine); _out = new StreamWriter(_pipe);
         NoFlows = NoStarts = false;
         _ = Task.Run(async () =>
@@ -132,6 +157,7 @@ static class Net
             if (mine != _pipe) return; // a later helper has taken over
             if (_watching) Avalonia.Threading.Dispatcher.UIThread.Post(() => { if (Prefs.Now.AskOn) Blind("The firewall helper stopped."); else if (Prefs.Now.LogOn) { Side.Trouble = "The log has stopped. Turn it off and on again."; Side.Tell(); } Passes.Lost(); }); _watching = false; _answer?.TrySetResult(null);
         });
+        if (!quiet && Deskhand.Once.On && await Tell(Deskhand.Once.Order(true)) is not "ok" and var late) Program.Log("Renewing the helper: " + late); // Deskhand was updated, and this one yes is enough for both
         return null;
     }
     /// <summary>What the helper says: the answer to an order, or one word and what belongs to it.</summary>
@@ -237,9 +263,15 @@ static class Net
         public void Leave() { lock (_gate) { _known = null; _counts.Clear(); _opens = []; _log = false; if (_after != null) write(_after); } }
     }
 
+    static readonly CancellationTokenSource Stopping = new();
+    /// <summary>Windows is shutting down, or the service is being replaced.</summary>
+    public static void StopHelper() => Stopping.Cancel();
     public static int Helper(string pipe)
     {
-        using var p = new NamedPipeClientStream(".", pipe, PipeDirection.InOut, PipeOptions.Asynchronous); // without this, Windows holds back every message while the helper waits for an order
+        if (!Deskhand.Once.GoodPipe(pipe)) return 87;
+        Deskhand.Once.Hold();
+        using var p = new NamedPipeClientStream(".", pipe, PipeDirection.InOut, PipeOptions.Asynchronous, System.Security.Principal.TokenImpersonationLevel.Identification); // whoever is at the other end may not borrow these rights
+        // Without "asynchronous", Windows holds back every message while the helper waits for an order
         p.Connect(20000);
         using var r = new StreamReader(p); using var raw = new StreamWriter(p) { AutoFlush = true }; var w = TextWriter.Synchronized(raw); // several threads write
         void Say(string word, string rest) { try { w.WriteLine(word + " " + rest.ReplaceLineEndings(" ")); } catch (Exception e) when (e is IOException or ObjectDisposedException) { } } // Deskhand has closed
@@ -248,9 +280,10 @@ static class Net
         void Proved(bool yes, string no) { if (door.Flows == true) return; door.Flows = yes; Say("flows", yes ? "1" : no); }
         try
         {
-            while (r.ReadLine() is { } line) // ends when Deskhand closes
+            while (r.ReadLineAsync(Stopping.Token).AsTask().GetAwaiter().GetResult() is { } line) // ends when Deskhand closes
                 try
                 {
+                    if (line.StartsWith("once ")) { w.WriteLine((Deskhand.Once.Obey(line[5..]) ?? "ok").ReplaceLineEndings(" ")); continue; }
                     var o = JsonSerializer.Deserialize<Order>(line)!; bool flows = o.Known != null || o.Links is { Count: > 0 } || o.Log;
                     if (flows && !listening) { listening = true; door.Flows = null; try { Reports.Start(Heard, Proved); } catch (Exception e) { listening = false; Proved(false, e.Message); } }
                     door.Obey(o, () => w.WriteLine("ok"));
@@ -263,9 +296,9 @@ static class Net
                         new Thread(() => { Watch(door, () => { ready = true; Say("starts", "1"); door.Present(Newcomer.Pids); }, no => Say("starts", no), no => Say("blind", no)); watching = ready = false; }) { IsBackground = true, Name = "programs" }.Start();
                     }
                 }
-                catch (Exception e) when (e is not IOException) { w.WriteLine("Windows Firewall could not be changed: " + e.Message.ReplaceLineEndings(" ")); }
+                catch (Exception e) when (e is not (IOException or OperationCanceledException)) { w.WriteLine("Windows Firewall could not be changed: " + e.Message.ReplaceLineEndings(" ")); }
         }
-        catch (IOException) { } // Deskhand was stopped in the middle of something
+        catch (Exception e) when (e is IOException or OperationCanceledException) { } // Deskhand was stopped in the middle of something
         try { Reports.Stop(); } finally { door.Leave(); }
         return 0;
     }
@@ -284,10 +317,12 @@ static class Net
         }
         catch (Exception e) { over(e.Message); }
     }
+    /// <summary>The helper may have started without a question, so it does nothing it wasn't made for: only rules with Deskhand's name, never against what keeps the PC running and safe.</summary>
+    internal static bool May(Rule x) => x.Name.StartsWith("Deskhand") && !x.Path.Contains(@"\Windows Defender\", StringComparison.OrdinalIgnoreCase) && System.IO.Path.GetFileName(x.Path.Replace('\\', '/')).ToLowerInvariant() is not ("svchost.exe" or "lsass.exe" or "services.exe" or "msmpeng.exe");
     static void Add(Rule x) { dynamic fw = Activator.CreateInstance(Type.GetTypeFromProgID("HNetCfg.FwPolicy2")!)!; Add(fw, x); }
     static void Add(dynamic fw, Rule x)
     {
-        if (!System.IO.Path.IsPathFullyQualified(x.Path) || !x.Path.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)) return;
+        if (!May(x) || !System.IO.Path.IsPathFullyQualified(x.Path) || !x.Path.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)) return;
         dynamic n = Activator.CreateInstance(Type.GetTypeFromProgID("HNetCfg.FWRule")!)!;
         n.Name = x.Name; n.Description = "Made by Deskhand. Turn the app back on in Deskhand to remove it."; n.Grouping = Group; n.ApplicationName = x.Path;
         n.Direction = 2; n.Action = 0; n.Profiles = int.MaxValue; n.Enabled = true; // outgoing, block, on every network

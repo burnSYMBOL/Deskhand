@@ -231,6 +231,7 @@ public sealed partial class MainWindow : Window
             if (_netTrouble != null) Set(p => { p.Blocked = before; p.Passes = passes; p.AskOn = ask; p.AskKnown = known; p.LogOn = log; if (change == null) p.NetOn = !on; });
             else _stale = false;
         }
+        _offerOnce |= _netTrouble == null && (Prefs.Now.AskOn && !ask || Prefs.Now.LogOn && !log); // the moment it matters
         _netBusy = false; if (_page is "Internet" or "Overview") Refresh();
     }
     Control NetPage()
@@ -239,6 +240,7 @@ public sealed partial class MainWindow : Window
         if (_netTrouble != null) top.Children.Add(Ui.Notice("alert", _netTrouble, Ui.Warn));
         else if (_fwOff && P.NetOn && P.Blocked.Count > 0) top.Children.Add(Ui.Notice("alert", "Windows Firewall is off, so nothing is really blocked.", Ui.Warn, "Open settings", () => Launch("windowsdefender://network/")));
         else if (_stale) top.Children.Add(Ui.Notice("info", "A blocked app was updated, so its block needs renewing.", Ui.Warn, "Renew", () => _ = ApplyNet(null)));
+        else if (_offerOnce && !Once.On && (P.AskOn || P.LogOn)) top.Children.Add(Ui.Notice("info", _onceBusy ? "One moment…" : "Windows will ask for permission each time Deskhand opens.", Ui.Brand, "Ask only once", () => _ = TurnOnce(true)));
         else if (!P.NetOn) top.Children.Add(Ui.Notice("globe", "Blocking is off. Every app can use the internet.", Ui.Warn));
         else if (P.Blocked.Count == 0) top.Children.Add(Ui.Notice("info", "Windows asks for permission the first time you block an app. Blocks stay in place even when Deskhand is closed.", Ui.Brand));
         if (!Program.Headless && OperatingSystem.IsWindows()) Task.Run(() => (!Net.FirewallOn, Net.Active() is { } have && !have.SetEquals(Net.Wanted(Prefs.Now).Select(r => r.Path)))).ContinueWith(t => Dispatcher.UIThread.Post(() => { if (t.IsCompletedSuccessfully && !_netBusy && (_fwOff, _stale) != t.Result) { (_fwOff, _stale) = t.Result; if (_page == "Internet") Refresh(); } }));
@@ -367,11 +369,25 @@ public sealed partial class MainWindow : Window
         if (_fileTrouble != null) file.Children.Add(In(Ui.Notice("alert", _fileTrouble, Ui.Warn)));
         if (_before is { } b) file.Children.Add(In(Ui.Notice("info", "Your settings were restored.", Ui.Brand, "Undo", async () => { _before = null; _fileTrouble = null; await Put(b.Settings, b.Login); Refresh(); })));
         static Control In(Control c) { c.Margin = new(12, 0, 12, 12); return c; }
-        return Ui.Col(16, Head("General", null), Ui.CardOf(Ui.Option("Open when I sign in", null, StartUp.On, StartUp.Set), Ui.Option("Show an icon by the clock", P.Tray ? null : "Open Deskhand again to see this window", P.Tray, v => Set(p => p.Tray = v, true))),
+        return Ui.Col(16, [Head("General", null), Ui.CardOf([Ui.Option("Open when I sign in", null, StartUp.On, StartUp.Set), Ui.Option("Show an icon by the clock", P.Tray ? null : "Open Deskhand again to see this window", P.Tray, v => Set(p => p.Tray = v, true)), .. OnceSwitch()]),
+            .. OnceTrouble(),
             UpdateCard(),
             Ui.CardOf(Ui.Line2("Accent color", "Also the button you point at in the text bar", AccentPicker())),
             Ui.CardOf(file),
-            Ui.Split(Ui.Row(14, Ui.Note("Deskhand " + Program.Version), Credit()), quit));
+            Ui.Split(Ui.Row(14, Ui.Note("Deskhand " + Program.Version), Credit()), quit)]);
+    }
+    string? _onceTrouble; bool _onceBusy, _offerOnce;
+    Control[] OnceSwitch()
+    {
+        if (!OperatingSystem.IsWindows() && !Program.Headless) return [];
+        var o = Ui.Option("Ask for permission only once", _onceBusy ? "One moment…" : "One yes for blocking, asking and the log. Windows only asks again after an update", Once.On, v => _ = TurnOnce(v)); o.IsEnabled = !_onceBusy; return [o];
+    }
+    Control[] OnceTrouble() => _onceTrouble == null ? [] : [Ui.Notice("alert", _onceTrouble, Ui.Warn)];
+    internal async Task TurnOnce(bool on)
+    {
+        if (_onceBusy || _netBusy) return; _onceBusy = true; _onceTrouble = null; Refresh();
+        if (Program.Headless) Once.Fake = on; else _onceTrouble = await Task.Run(() => Net.AskOnce(on));
+        _onceBusy = false; _offerOnce &= _onceTrouble != null; if (_page == "Internet") _netTrouble = _onceTrouble; Refresh();
     }
     static Control Credit() => Ui.Row(4, Ui.Note("Created by"), Ui.Plain(Ui.T("burnSYMBOL.com", 12, FontWeight.Medium, Ui.B(Ui.Brand)), "burnSYMBOL.com", () => Launch("https://burnsymbol.com")));
     Control AccentPicker()

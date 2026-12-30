@@ -143,15 +143,15 @@ public static class Startup
         finally { if (s != 0) CloseServiceHandle(s); CloseServiceHandle(m); }
     }
     [StructLayout(LayoutKind.Sequential)] unsafe struct Entry { public char* Id, Name; public uint Type, State, Accepts, Exit, Special, Point, Hint, Pid, Flags; }
-    [StructLayout(LayoutKind.Sequential)] struct Status { public uint Type, State, Accepts, Exit, Special, Point, Hint; }
-    [DllImport("advapi32", CharSet = CharSet.Unicode, SetLastError = true)] static extern nint OpenSCManagerW(string? machine, string? db, uint access);
-    [DllImport("advapi32", CharSet = CharSet.Unicode, SetLastError = true)] static extern nint OpenServiceW(nint m, string id, uint access);
+    [StructLayout(LayoutKind.Sequential)] internal struct Status { public uint Type, State, Accepts, Exit, Special, Point, Hint; }
+    [DllImport("advapi32", CharSet = CharSet.Unicode, SetLastError = true)] internal static extern nint OpenSCManagerW(string? machine, string? db, uint access);
+    [DllImport("advapi32", CharSet = CharSet.Unicode, SetLastError = true)] internal static extern nint OpenServiceW(nint m, string id, uint access);
     [DllImport("advapi32", CharSet = CharSet.Unicode, SetLastError = true)] static extern unsafe bool EnumServicesStatusExW(nint m, int level, uint type, uint state, byte* b, uint size, out uint need, out uint n, ref uint resume, string? group);
     [DllImport("advapi32", CharSet = CharSet.Unicode, SetLastError = true)] static extern bool ChangeServiceConfigW(nint s, uint type, uint start, uint error, string? path, string? group, nint tag, string? needs, string? user, string? password, string? name);
-    [DllImport("advapi32", SetLastError = true)] static extern bool StartServiceW(nint s, uint n, nint args);
-    [DllImport("advapi32", SetLastError = true)] static extern bool ControlService(nint s, uint what, out Status now);
-    [DllImport("advapi32", SetLastError = true)] static extern bool QueryServiceStatus(nint s, out Status now);
-    [DllImport("advapi32")] static extern bool CloseServiceHandle(nint h);
+    [DllImport("advapi32", SetLastError = true)] internal static extern bool StartServiceW(nint s, uint n, nint args);
+    [DllImport("advapi32", SetLastError = true)] internal static extern bool ControlService(nint s, uint what, out Status now);
+    [DllImport("advapi32", SetLastError = true)] internal static extern bool QueryServiceStatus(nint s, out Status now);
+    [DllImport("advapi32")] internal static extern bool CloseServiceHandle(nint h);
 
     // ---- Processes ----
     static Dictionary<int, TimeSpan> _used = []; static long _at;

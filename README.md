@@ -71,6 +71,7 @@ The log marks apps that are new, have no known maker, or were reached from outsi
 | 📊 What has been using your battery (off until you switch it on) | ✅ | ✅ |
 | 🪫 Battery percentage in the menu bar | ✅ | |
 | ⚡ Startup items, processes and services | ✅ | ✅ |
+| 🔑 Asks Windows for permission only once, if you like | | ✅ |
 | 💾 Save and restore every setting | ✅ | ✅ |
 | 🔄 Updates itself, but only looks when you click | ✅ | ✅ |
 | ❌ Close and quit buttons in Mission Control | ✅ | |
@@ -135,8 +136,9 @@ macOS only lets apps move windows and read selected text with that permission. W
 - **Blocking on the Mac:** can't stop programs that run as the system itself.
 - **A set number of connections:** exact on the Mac. A web page often opens more than one, so 6 connections can mean fewer than 6 pages. On Windows the connection that goes over the limit can start before it is cut.
 - **Updates:** on a Mac an update must carry the same signature as the app you have. The Windows file has no signature, so there Deskhand compares it with the fingerprint GitHub shows.
-- **Ask first:** only holds new apps back while Deskhand is open. An app's first try fails, so it may need a second one. On Windows, asking and the log need your permission each time Deskhand starts.
+- **Ask first:** only holds new apps back while Deskhand is open. An app's first try fails, so it may need a second one. On Windows, asking and the log need permission each time Deskhand starts, unless you turn on **Ask for permission only once**.
 - **Log:** on a Mac, very short connections can be listed without an address.
+- **Permission only once:** Deskhand puts a copy of itself in Program Files (about 150 MB) that Windows starts for you without asking. Windows asks again after an update. Another program running under your name could then use it to change Deskhand's blocks without a question.
 - **Reports from Windows:** Windows itself tells Deskhand about connections, the way simplewall does it. Deskhand tests that on your PC first. If it doesn't work there, it has to look regularly instead while a limit or the log is on.
 
 </details>
@@ -146,7 +148,7 @@ macOS only lets apps move windows and read selected text with that permission. W
 <br>
 
 **Mac:** switch off **Open when I log in** and **Keep blocking apps when Deskhand is closed**, quit it, and move it to the Trash. Its files are in `~/Library/Application Support/Deskhand`.
-**Windows:** let blocked apps back on and switch off **Open when I sign in**, then quit it and delete the `.exe` and `%APPDATA%\Deskhand`.
+**Windows:** let blocked apps back on, switch off **Open when I sign in** and **Ask for permission only once**, then quit it and delete the `.exe` and `%APPDATA%\Deskhand`.
 
 </details>
 

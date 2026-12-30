@@ -58,6 +58,7 @@ public static class Side
                 case "prefs": _hearing = true; try { Prefs.Take(Prefs.Parse(rest)); } finally { _hearing = false; } break;
                 case "paused": Input.Paused = rest == "1"; break;
                 case "apply": Send("applied", JsonSerializer.Serialize(await Task.Run(Net.Apply))); Trouble = null; Tell(); break;
+                case "once": Send("onced", JsonSerializer.Serialize(await Task.Run(() => Net.AskOnce(rest == "1")))); break;
                 case "raised": _asked?.TrySetResult(rest == "1"); break;
                 case "quit": App.Quit(); break;
                 case "clearlog": Journal.Clear(); break;
@@ -89,7 +90,7 @@ public static class Side
 /// <summary>The window's end.</summary>
 public static class WindowSide
 {
-    static readonly Lock Gate = new(); static StreamWriter _out = null!; static TaskCompletionSource<string?>? _applied; static bool _hearing;
+    static readonly Lock Gate = new(); static StreamWriter _out = null!; static TaskCompletionSource<string?>? _applied, _onced; static bool _hearing;
     public static Facts Facts { get; internal set; } = new();
 
     public static void Start(Action ready, Action<string> show, Action changed, Action<Facts> facts)
@@ -112,10 +113,12 @@ public static class WindowSide
                 case "facts": Facts = JsonSerializer.Deserialize<Facts>(rest)!; Input.HeardTaken([.. Facts.Taken]); facts(Facts); break;
                 case "show": show(rest); break;
                 case "applied": _applied?.TrySetResult(JsonSerializer.Deserialize<string?>(rest)); break;
+                case "onced": _onced?.TrySetResult(JsonSerializer.Deserialize<string?>(rest)); break;
                 case "raise": Send("raised", Net.Raise(rest) ? "1" : "0"); break;
             }
         }
     }
     public static void Send(string word, string rest = "") { lock (Gate) try { _out.WriteLine(word + " " + rest); } catch (IOException) { } }
+    public static Task<string?> Once(bool on) { _onced = new(TaskCreationOptions.RunContinuationsAsynchronously); Send("once", on ? "1" : "0"); return _onced.Task; }
     public static Task<string?> Apply() { _applied = new(TaskCreationOptions.RunContinuationsAsynchronously); Send("apply"); return _applied.Task; }
 }
