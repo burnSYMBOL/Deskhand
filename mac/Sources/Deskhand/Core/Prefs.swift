@@ -122,6 +122,7 @@ struct Prefs: Codable, Equatable {
     // Layouts
     var layouts: [Layout] = []
     var layoutsOpen = true // open apps that are closed
+    var homes: [Home] = [] // apps that always open in the same place
     // Keep awake. Whether it is on is not a setting: it is off whenever Deskhand starts.
     var awakeMinutes = 0 // 0 is until it is turned off
     var awakeScreen = true
@@ -132,6 +133,8 @@ struct Prefs: Codable, Equatable {
     var batteryUse = false // keep track of which apps use it, on this Mac only
     var limitOn = false
     var limit = 80
+    // Startup
+    var startNews = true // say when something new starts by itself
     // General
     var accent = Accent.first
     var menuIcon = true

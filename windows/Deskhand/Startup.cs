@@ -40,7 +40,7 @@ public static class Startup
             try
             {
                 using var k = root.OpenSubKey(key); using var a = root.OpenSubKey(Approved + list);
-                foreach (var n in k?.GetValueNames() ?? []) if (n != "" && n != "Deskhand" && k!.GetValue(n) is string c && c.Trim() != "") l.Add(new(n, ProgramOf(Environment.ExpandEnvironmentVariables(c), File.Exists), list, all, IsOn(a?.GetValue(n) as byte[])));
+                foreach (var n in k?.GetValueNames() ?? []) if (n != "" && k!.GetValue(n) is string c && c.Trim() != "" && !(n == "Deskhand" && Sys.Same(ProgramOf(c, File.Exists), Environment.ProcessPath))) l.Add(new(n, ProgramOf(Environment.ExpandEnvironmentVariables(c), File.Exists), list, all, IsOn(a?.GetValue(n) as byte[])));
             }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException or System.Security.SecurityException) { Program.Log("Startup items: " + e.Message); }
         foreach (var (dir, root, all) in new[] { (Environment.SpecialFolder.Startup, Registry.CurrentUser, false), (Environment.SpecialFolder.CommonStartup, Registry.LocalMachine, true) })
@@ -72,7 +72,7 @@ public static class Startup
     public static unsafe List<Service> Services()
     {
         if (Fake is { } f) return f.Services; if (!OperatingSystem.IsWindows()) return [];
-        var l = new List<Service>(); var win = Environment.GetFolderPath(Environment.SpecialFolder.Windows); nint m = OpenSCManagerW(null, null, 4); if (m == 0) return l;
+        var l = new List<Service>(); var win = Environment.GetFolderPath(Environment.SpecialFolder.Windows); nint m = HelperService.OpenSCManagerW(null, null, 4); if (m == 0) return l;
         try
         {
             uint more = 0; EnumServicesStatusExW(m, 0, 0x30, 3, null, 0, out uint need, out _, ref more, null);
@@ -92,7 +92,7 @@ public static class Startup
                 }
             }
         }
-        finally { CloseServiceHandle(m); }
+        finally { HelperService.CloseServiceHandle(m); }
         return [.. l.OrderBy(s => s.Name, StringComparer.CurrentCultureIgnoreCase)];
     }
     /// <param name="what">start, stop, 2, 3 or 4</param>
@@ -131,27 +131,20 @@ public static class Startup
     }
     static unsafe int Work(string id, string what)
     {
-        nint m = OpenSCManagerW(null, null, 1); if (m == 0) return Marshal.GetLastWin32Error(); nint s = OpenServiceW(m, id, 0x2 | 0x4 | 0x10 | 0x20);
+        nint m = HelperService.OpenSCManagerW(null, null, 1); if (m == 0) return Marshal.GetLastWin32Error(); nint s = HelperService.OpenServiceW(m, id, 0x2 | 0x4 | 0x10 | 0x20);
         try
         {
             if (s == 0) return Marshal.GetLastWin32Error();
-            bool ok = what switch { "start" => StartServiceW(s, 0, 0), "stop" => ControlService(s, 1, out _), "2" or "3" or "4" => ChangeServiceConfigW(s, uint.MaxValue, (uint)(what[0] - '0'), uint.MaxValue, null, null, 0, null, null, null, null), _ => false };
+            bool ok = what switch { "start" => HelperService.StartServiceW(s, 0, 0), "stop" => HelperService.ControlService(s, 1, out _), "2" or "3" or "4" => ChangeServiceConfigW(s, uint.MaxValue, (uint)(what[0] - '0'), uint.MaxValue, null, null, 0, null, null, null, null), _ => false };
             if (!ok) return Marshal.GetLastWin32Error() is var e and not 0 ? e : 87;
-            uint want = what == "start" ? 4u : what == "stop" ? 1u : 0; for (int i = 0; want != 0 && i < 100; i++) { if (QueryServiceStatus(s, out var now) && now.State == want) break; Thread.Sleep(100); }
+            uint want = what == "start" ? 4u : what == "stop" ? 1u : 0; for (int i = 0; want != 0 && i < 100; i++) { if (HelperService.QueryServiceStatus(s, out var now) && now.State == want) break; Thread.Sleep(100); }
             return 0;
         }
-        finally { if (s != 0) CloseServiceHandle(s); CloseServiceHandle(m); }
+        finally { if (s != 0) HelperService.CloseServiceHandle(s); HelperService.CloseServiceHandle(m); }
     }
     [StructLayout(LayoutKind.Sequential)] unsafe struct Entry { public char* Id, Name; public uint Type, State, Accepts, Exit, Special, Point, Hint, Pid, Flags; }
-    [StructLayout(LayoutKind.Sequential)] internal struct Status { public uint Type, State, Accepts, Exit, Special, Point, Hint; }
-    [DllImport("advapi32", CharSet = CharSet.Unicode, SetLastError = true)] internal static extern nint OpenSCManagerW(string? machine, string? db, uint access);
-    [DllImport("advapi32", CharSet = CharSet.Unicode, SetLastError = true)] internal static extern nint OpenServiceW(nint m, string id, uint access);
     [DllImport("advapi32", CharSet = CharSet.Unicode, SetLastError = true)] static extern unsafe bool EnumServicesStatusExW(nint m, int level, uint type, uint state, byte* b, uint size, out uint need, out uint n, ref uint resume, string? group);
     [DllImport("advapi32", CharSet = CharSet.Unicode, SetLastError = true)] static extern bool ChangeServiceConfigW(nint s, uint type, uint start, uint error, string? path, string? group, nint tag, string? needs, string? user, string? password, string? name);
-    [DllImport("advapi32", SetLastError = true)] internal static extern bool StartServiceW(nint s, uint n, nint args);
-    [DllImport("advapi32", SetLastError = true)] internal static extern bool ControlService(nint s, uint what, out Status now);
-    [DllImport("advapi32", SetLastError = true)] internal static extern bool QueryServiceStatus(nint s, out Status now);
-    [DllImport("advapi32")] internal static extern bool CloseServiceHandle(nint h);
 
     // ---- Processes ----
     static Dictionary<int, TimeSpan> _used = []; static long _at;

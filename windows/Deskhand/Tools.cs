@@ -37,6 +37,7 @@ public sealed partial class MainWindow
             var own = new CheckBox { Content = "Show Windows' own", IsChecked = _own, FontSize = 13 }; own.IsCheckedChanged += (_, _) => { _own = own.IsChecked == true; Rows(); };
             top.Children.Add(Ui.Split(Ui.Row(16, find, own), _tab == 1 ? Ui.Pick("Sort", ["Memory", "Processor", "Name"], _by, i => { _by = i; Rows(); }) : null));
         }
+        if (_tab != 1) top.Children.Add(Ui.CardOf(Ui.Option("Tell me when something new starts by itself", "A small note with a button to turn it off", Prefs.Now.StartNews, v => Set(p => p.StartNews = v))));
         _rows = new StackPanel();
         var note = Ui.Note(_tab switch { 0 => "Turning one off works as in Task Manager: it stays on the list, so you can turn it on again at any time.", 1 => "Quit lets a program ask about unsaved work. Force quit does not.", _ => "Changing a service needs administrator rights. Those of Windows can be seen here, but not changed." });
         var g = new Grid { RowDefinitions = new("Auto,*,Auto"), Margin = new(28, 24, 28, 24), RowSpacing = 16 };

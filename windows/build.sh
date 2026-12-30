@@ -3,6 +3,7 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 V=$(cat ../VERSION); OUT=../dist/windows; W=$(mktemp -d); trap 'rm -rf "$W"' EXIT
+dotnet build Helper -c Release -nologo -v q # the small helper travels inside Deskhand
 dotnet build tools/Checks -c Release -nologo -v q
 dotnet tools/Checks/bin/Release/net10.0/Checks.dll "$W/shots"
 mkdir -p "$OUT"

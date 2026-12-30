@@ -17,11 +17,15 @@ enum Launch {
         let keep = d["KeepAlive"], always = (keep as? Bool) ?? (keep != nil)
         return Job(label: l, plist: u, program: p, service: service, atStart: d["RunAtLoad"] as? Bool ?? false || always || d["StartInterval"] != nil || d["StartCalendarInterval"] != nil)
     }
-    static func jobs(service: Bool) -> [Job] {
+    /// What their files say, without asking whether they run.
+    static func files(service: Bool) -> [Job] {
         let dirs = service ? [URL(fileURLWithPath: "/Library/LaunchDaemons")] : [FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/LaunchAgents"), URL(fileURLWithPath: "/Library/LaunchAgents")]
-        let home = service ? "system" : "gui/\(getuid())", off = disabled(out("print-disabled", home)), pids = running(out("print", home))
         return dirs.flatMap { d in ((try? FileManager.default.contentsOfDirectory(at: d, includingPropertiesForKeys: nil)) ?? []).filter { $0.pathExtension == "plist" } }
             .compactMap { u in NSDictionary(contentsOf: u).flatMap { job(u, $0, service: service) } }
+    }
+    static func jobs(service: Bool) -> [Job] {
+        let home = service ? "system" : "gui/\(getuid())", off = disabled(out("print-disabled", home)), pids = running(out("print", home))
+        return files(service: service)
             .filter { !$0.label.hasPrefix("com.deskhand.") }
             .map { var j = $0; j.on = !off.contains(j.label); j.pid = pids[j.label]; return j }
             .sorted { $0.label.localizedCaseInsensitiveCompare($1.label) == .orderedAscending }
@@ -57,9 +61,10 @@ enum Launch {
         let home = j.service ? "system" : "gui/\(getuid())"
         return on ? [["enable", "\(home)/\(j.label)"], ["bootstrap", home, j.plist.path]] : [["disable", "\(home)/\(j.label)"], ["bootout", "\(home)/\(j.label)"]]
     }
+    static func lines(_ j: Job, on: Bool) -> [String] { commands(j, on: on).map { "/bin/launchctl " + $0.map(Admin.quote).joined(separator: " ") + " 2>/dev/null" } + ["true"] }
     static func set(_ j: Job, on: Bool) -> String? {
         let c = commands(j, on: on)
-        if j.service { return Admin.run(c.map { "/bin/launchctl " + $0.map(Admin.quote).joined(separator: " ") + " 2>/dev/null" } + ["true"], why: "Deskhand wants to turn \(on ? "on" : "off") the service \(j.label).") }
+        if j.service { return Admin.run(lines(j, on: on), why: "Deskhand wants to turn \(on ? "on" : "off") the service \(j.label).") }
         for (i, x) in c.enumerated() { let t = Process(); t.executableURL = URL(fileURLWithPath: "/bin/launchctl"); t.arguments = x; t.standardError = FileHandle.nullDevice; try? t.run(); t.waitUntilExit(); if i == 0, t.terminationStatus != 0 { return "macOS didn't allow that." } }
         return nil
     }

@@ -78,6 +78,10 @@ enum Shots {
         page("log-light", dark: false); page("log-dark", dark: true)
         Ask.shared.fake([.init(path: "/System/Applications/Chess.app", maker: .known("Example Games, Inc."), place: "198.51.100.61:443")]); shoot(ZStack { Color(hex: 0x3A6EA5); AskCard() }, "ask-light", CGSize(width: 440, height: 210), dark: false)
         Ask.shared.fake([.init(path: odd.path, maker: .nobody), .init(path: "/b")]); shoot(ZStack { Color(hex: 0x3A6EA5); AskCard() }, "ask-dark", CGSize(width: 440, height: 210), dark: true); Ask.shared.fake([])
+        Ask.shared.fake([.init(path: "/System/Applications/Chess.app", maker: .nobody, was: "Made by Example Games, Inc.")]); shoot(ZStack { Color(hex: 0x3A6EA5); AskCard() }, "ask-changed", CGSize(width: 440, height: 230), dark: false)
+        Ask.shared.fake([], [.init(job: job("com.example.sync", "/System/Applications/Chess.app/Contents/x", true, 1), maker: .known("Example Games, Inc.")), .init(job: job("b", "/b", true, 1))]); shoot(ZStack { Color(hex: 0x3A6EA5); AskCard() }, "start-news", CGSize(width: 440, height: 210), dark: true); Ask.shared.fake([])
+        s.p.homes = [Home(app: AppRef(url: URL(fileURLWithPath: "/System/Applications/Notes.app")), spot: .right), Home(app: AppRef(url: URL(fileURLWithPath: "/System/Applications/Calculator.app")), spot: .center)]; shoot(ZStack { Color.page; HomesCard().padding(24) }, "homes", CGSize(width: 860, height: 240), dark: false); s.p.homes = []
+        var ff = WindowSide.shared.facts; ff.full = .init(on: true); WindowSide.shared.fake(ff); Nav.shared.page = .battery; shoot(RootView(), "battery-once", size, dark: false); ff.full = .init(); WindowSide.shared.fake(ff)
         Store.defaults.set(0, forKey: "netView")
         shoot(ButtonEditor(b: BarButton(kind: .url, name: "YouTube", symbol: "play.rectangle", value: "https://www.youtube.com/results?search_query={text}", custom: true)), "editor", CGSize(width: 460, height: 380), dark: false)
         for k in Pass.Kind.allCases { shoot(PassEditor(app: s.p.blocked[0], kind: k, number: 25).background(Color.page), "pass-\(k.rawValue)", CGSize(width: 400, height: 290), dark: k == .opens) }

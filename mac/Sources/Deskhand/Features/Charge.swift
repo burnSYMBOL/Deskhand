@@ -15,7 +15,10 @@ enum Charge {
     private static var mine: Bool { get { Store.defaults.bool(forKey: "limitMine") } set { Store.defaults.set(newValue, forKey: "limitMine") } }
 
     /// Does what the settings say. Tells the window when that didn't work.
-    static func update() { let p = Store.shared.now; queue.async { let t = apply(p.limitOn ? p.limit : 100); DispatchQueue.main.async { if trouble != t { trouble = t; Side.shared.tell() } } } }
+    static func update() {
+        let p = Store.shared.now; if full.on, !p.limitOn || p.limit >= 100 { full = Full() }
+        let f = full; queue.async { let t = f.on ? fill(p.limit, f) : apply(p.limitOn ? p.limit : 100); DispatchQueue.main.async { if trouble != t { trouble = t; Side.shared.tell() } } }
+    }
     static private(set) var trouble: String?
     private static func apply(_ percent: Int) -> String? {
         let w = way(percent)
@@ -35,7 +38,26 @@ enum Charge {
     }
     private static var helperOn: Bool { get { Store.defaults.bool(forKey: "limitHelper") } set { Store.defaults.set(newValue, forKey: "limitHelper") } }
     /// Full this one time, for example before a trip.
-    static func once() { let p = Store.shared.now; queue.async { _ = way(p.limit) == .helper ? dh_power(Int32(p.limit), 1) == 1 : dh_limit_once() } }
+    /// It may be asked for before the charger is there. It ends by itself: with a full battery, or when the charger that filled it is taken away.
+    struct Full: Codable, Equatable {
+        var on = false, begun = false
+        func next(percent: Int, plugged: Bool) -> Full { !on || percent >= 100 || begun && !plugged ? Full() : Full(on: true, begun: begun || plugged) }
+    }
+    /// Kept, so it is still known after Deskhand was closed in between.
+    static private(set) var full: Full = Store.defaults.data(forKey: "limitFull").flatMap { try? JSONDecoder().decode(Full.self, from: $0) } ?? Full() {
+        didSet { if full != oldValue { Store.defaults.set(full.on ? try? JSONEncoder().encode(full) : nil, forKey: "limitFull"); Side.shared.tell() } }
+    }
+    static func once(_ on: Bool) {
+        let i = Info.read(); full = on && Store.shared.now.limitOn && i != nil ? Full(on: true).next(percent: i!.percent, plugged: i!.plugged) : Full()
+        update(); PowerNews.shared.update()
+    }
+    /// macOS said that something about the battery changed.
+    static func news() { guard full.on, let i = Info.read() else { return }; let n = full.next(percent: i.percent, plugged: i.plugged); if n != full { full = n; update() } }
+    private static func fill(_ percent: Int, _ f: Full) -> String? {
+        if way(percent) == .helper { return dh_power(Int32(percent), 1) == 1 ? nil : "The helper that limits charging didn't answer." } // it waits for the charger itself
+        if !f.begun { return apply(percent) }
+        return dh_limit_once() || dh_limit_off() ? nil : "macOS didn't allow charging to 100 percent."
+    }
 
     // MARK: The helper, set up from the window because macOS asks for the password there
 

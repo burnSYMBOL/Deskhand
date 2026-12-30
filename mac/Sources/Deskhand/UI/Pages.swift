@@ -281,6 +281,8 @@ struct WindowsPage: View {
             }
             SectionTitle("Saved layouts")
             LayoutsCard()
+            SectionTitle("Always open in the same place")
+            HomesCard()
             KeysCard(over: $over)
             SectionTitle("Never use it in")
             AppList(apps: $store.p.snapSkips, empty: "It works in every app. Add one to turn off swipes, edges, shared lines and shortcuts there.")

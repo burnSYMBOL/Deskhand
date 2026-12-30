@@ -140,6 +140,8 @@ public sealed class Prefs
     public HeldKey SeamKey { get; set; } = HeldKey.Alt;
     /// <summary>Apps whose windows are left alone.</summary>
     public List<AppRef> SnapSkips { get; set; } = [];
+    /// <summary>Apps that always open in the same place. Replaced as a whole, never changed in place.</summary>
+    public List<Home> Homes { get; set; } = [];
     public bool PickerOn { get; set; } = true;
     public bool SeamOn { get; set; } = true;
     public double Gap { get; set; } = 6;
@@ -166,6 +168,7 @@ public sealed class Prefs
     public bool AskOn { get; set; }
     public List<string> AskKnown { get; set; } = [];
     public bool LogOn { get; set; }
+    public bool StartNews { get; set; } = true; // say when something new starts by itself
     public bool BatteryUse { get; set; } // keep track of what works while on battery, on this PC only
     public List<AppRef> Blocked { get; set; } = [];
     /// <summary>Blocked apps that may go online for a while. They end when Deskhand closes.</summary>

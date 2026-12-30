@@ -34,6 +34,7 @@ Deskhand puts the small helpers you'd usually collect one by one into a single a
 - Halves, corners and thirds, by swipe or by keyboard
 - Drag the line between two windows to size both at once
 - Save a layout of several apps under a name, and bring it all back with one click or shortcut
+- Have an app always open in the same place, such as Notes on the right half
 - Every shortcut can be changed, and any app can be left alone
 
 <img src="docs/line.svg" alt="" width="100%">
@@ -54,6 +55,7 @@ Cut, copy, paste, search or translate right where you are. Add buttons of your o
 |:--|:--|
 | 🚫 **Cut off** | Block any app from the internet, for good or let it on for a while |
 | 🙋 **Ask first** | New apps wait until you say yes (off until you switch it on) |
+| 🕵️ **Changed maker** | While Ask first is on, an app that is suddenly signed by someone else, or by nobody, is held back and asked about again |
 | 📡 **Live list** | Every connection: which app, where to, and how |
 | 📜 **Log** | Who connected where in the past 5 minutes, hour, day, week or month (off until you switch it on) |
 
@@ -71,6 +73,7 @@ The log marks apps that are new, have no known maker, or were reached from outsi
 | 📊 What has been using your battery (off until you switch it on) | ✅ | ✅ |
 | 🪫 Battery percentage in the menu bar | ✅ | |
 | ⚡ Startup items, processes and services | ✅ | ✅ |
+| 🔔 A note when something new starts by itself, with a button to turn it off | ✅ | ✅ |
 | 🔑 Asks Windows for permission only once, if you like | | ✅ |
 | 💾 Save and restore every setting | ✅ | ✅ |
 | 🔄 Updates itself, but only looks when you click | ✅ | ✅ |
@@ -79,7 +82,7 @@ The log marks apps that are new, have no known maker, or were reached from outsi
 | 🧹 Uninstall apps with the files they left elsewhere | ✅ | |
 | ⬛ Black menu bar that hides the notch | ✅ | |
 | 📅 Calendar in the menu bar | ✅ | |
-| 🔋 Stop charging at 80%, or where you like | ✅ | |
+| 🔋 Stop charging at 80%, or where you like, and go to 100% just once when you need it | ✅ | |
 
 <img src="docs/line.svg" alt="" width="100%">
 
@@ -137,8 +140,10 @@ macOS only lets apps move windows and read selected text with that permission. W
 - **A set number of connections:** exact on the Mac. A web page often opens more than one, so 6 connections can mean fewer than 6 pages. On Windows the connection that goes over the limit can start before it is cut.
 - **Updates:** on a Mac an update must carry the same signature as the app you have. The Windows file has no signature, so there Deskhand compares it with the fingerprint GitHub shows.
 - **Ask first:** only holds new apps back while Deskhand is open. An app's first try fails, so it may need a second one. On Windows, asking and the log need permission each time Deskhand starts, unless you turn on **Ask for permission only once**.
+- **Changed maker:** compares with the last time Deskhand saw the app, so it can't tell about a change from before. An app can get out for a moment on Windows before it is cut off.
+- **Startup notes:** the Mac shows its own note for login items, so Deskhand only tells about background programs. On Windows, scheduled tasks aren't covered.
 - **Log:** on a Mac, very short connections can be listed without an address.
-- **Permission only once:** Deskhand puts a copy of itself in Program Files (about 150 MB) that Windows starts for you without asking. Windows asks again after an update. Another program running under your name could then use it to change Deskhand's blocks without a question.
+- **Permission only once:** Deskhand puts a small helper (about 0.1 MB) in Program Files that Windows starts for you without asking. Windows only asks again if an update changes that helper. Another program running under your name could then use it to change Deskhand's blocks without a question.
 - **Reports from Windows:** Windows itself tells Deskhand about connections, the way simplewall does it. Deskhand tests that on your PC first. If it doesn't work there, it has to look regularly instead while a limit or the log is on.
 
 </details>

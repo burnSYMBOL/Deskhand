@@ -135,6 +135,7 @@ public sealed partial class MainWindow : Window
                 Ui.Option("Offer a window for the other half", "After one window takes a half, pick what goes beside it", P.PickerOn, v => Set(p => p.PickerOn = v)),
                 Ui.Line2("Space around windows", null, Ui.Row(8, gap, gapText))),
             Ui.T("Saved layouts", 13, FontWeight.SemiBold), LayoutsCard(),
+            Ui.T("Always open in the same place", 13, FontWeight.SemiBold), HomesCard(),
             KeysCard(desk),
             Ui.T("Never use it in", 13, FontWeight.SemiBold), AppList(P.SnapSkips, (p, l) => p.SnapSkips = l, "It works in every app. Add one to turn off swipes, shared lines and shortcuts there."),
             Ui.Note("Dragging a window to a screen edge is built into Windows and keeps working. Apps running as administrator can't be moved."));
@@ -174,6 +175,19 @@ public sealed partial class MainWindow : Window
         return Ui.Col(16, Head("Text bar", "Select text in any app and a small bar appears next to it."), Ui.Stage(BarArt(), 150),
             Ui.Split(Ui.T("Buttons", 13, FontWeight.SemiBold), Ui.Push("New button", () => Edit(new BarButton { Custom = true }), icon: "plus")), Ui.CardOf([.. rows]),
             Ui.T("Never show it in", 13, FontWeight.SemiBold), AppList(P.BarSkips, (p, l) => p.BarSkips = l, "It shows in every app. Password fields are always skipped."));
+    }
+    Control HomesCard()
+    {
+        var list = Prefs.Now.Homes; var rows = new List<Control>();
+        if (list.Count == 0) rows.Add(new Border { Padding = new(16), Child = Ui.Note("Add an app and pick its place. Its first window goes there whenever you open the app. After that you can move it as you like.") });
+        foreach (var h in list)
+        {
+            var x = Ui.Plain(Ui.Icon("x", 14, Ui.B(Ui.Soft), 2.4), "Open " + h.App.Name + " anywhere", () => Set(p => p.Homes = [.. p.Homes.Where(o => !o.App.Same(h.App))], true)); x.Width = x.Height = 28;
+            var where = Ui.Pick("Place for " + h.App.Name, [.. Home.Spots.Select(s => s.Label())], Array.IndexOf(Home.Spots, h.Spot), n => Set(p => p.Homes = [.. p.Homes.Select(o => o.App.Same(h.App) ? o with { Spot = Home.Spots[n] } : o)]));
+            rows.Add(new Border { Padding = new(14, 7), Child = Ui.Split(Ui.Row(11, Ui.AppIcon(h.App.Path, 26), Ui.T(h.App.Name)), Ui.Row(8, where, x)) });
+        }
+        var add = AddApp("Add app", a => Set(p => { if (!p.Homes.Any(o => o.App.Same(a))) p.Homes = [.. p.Homes, new(a, Spot.Left)]; }, true)); AutomationProperties.SetName(add, "Add an app with a place"); add.HorizontalAlignment = HorizontalAlignment.Left; add.Margin = new(12); rows.Add(add);
+        return Ui.CardOf([.. rows]);
     }
     Control AppList(List<AppRef> list, Action<Prefs, List<AppRef>> set, string empty)
     {
@@ -380,7 +394,7 @@ public sealed partial class MainWindow : Window
     Control[] OnceSwitch()
     {
         if (!OperatingSystem.IsWindows() && !Program.Headless) return [];
-        var o = Ui.Option("Ask for permission only once", _onceBusy ? "One moment…" : "One yes for blocking, asking and the log. Windows only asks again after an update", Once.On, v => _ = TurnOnce(v)); o.IsEnabled = !_onceBusy; return [o];
+        var o = Ui.Option("Ask for permission only once", _onceBusy ? "One moment…" : "One yes for blocking, asking and the log. Windows only asks again if an update changes Deskhand's helper", Once.On, v => _ = TurnOnce(v)); o.IsEnabled = !_onceBusy; return [o];
     }
     Control[] OnceTrouble() => _onceTrouble == null ? [] : [Ui.Notice("alert", _onceTrouble, Ui.Warn)];
     internal async Task TurnOnce(bool on)

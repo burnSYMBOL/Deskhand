@@ -62,12 +62,32 @@ final class Firewall {
     func isHeld(_ path: String) -> Bool { heldLock.lock(); defer { heldLock.unlock() }; return heldCopy.contains(path) }
     /// A program nobody has answered for yet: cut it off right here and ask.
     private func fresh(_ pid: pid_t) -> Bool {
-        guard asking, pid > 1, pid != getpid(), let w = Newcomer.who(pid), !known.contains(w), !Self.matches(Bundle.main.bundlePath, w), Newcomer.isMine(pid) else { return false }
+        guard asking, pid > 1, pid != getpid(), let w = Newcomer.who(pid), !known.contains(w) || swapped(pid, w), !Self.matches(Bundle.main.bundlePath, w), Newcomer.isMine(pid) else { return false }
         if Store.shared.now.blocked.contains(where: { $0.path == w }) { return false } // blocked, but online for a while
+        if checking.contains(w) { return true }
         if held.insert(w).inserted { rules.append((id: w, prefix: w)); share() }
         if logging { Journal.shared.tried(pid) }
         target(pid, w); look(for: 2)
         DispatchQueue.main.async { Ask.shared.wants(w) }
+        return true
+    }
+    private var sound: [String: String] = [:], checking = Set<String>()
+    /// Whether a program that may go online isn't what it was: made by someone else, or by nobody known. Only looks closer when its file has changed.
+    private func swapped(_ pid: pid_t, _ w: String) -> Bool {
+        let s = Makers.stamp(w); if s.isEmpty || sound[w] == s { return false }
+        guard let had = Makers.has(w) else { sound[w] = s; Makers.accept(w); return false } // seen for the first time
+        if had.stamp == s { sound[w] = s; return false }
+        func fine() -> Bool { let now = Makers.look(w, Makers.stamp(w)); guard Makers.judge(had, now) == .fine else { return false }; Makers.keep(w, now); sound[w] = now.stamp; return true }
+        if fine() { return false }
+        // It may be in the middle of an update, so it is held back right away but looked at once more before anybody is asked.
+        if checking.insert(w).inserted {
+            held.insert(w); rules.append((id: w, prefix: w)); share(); target(pid, w); look(for: 2)
+            queue.asyncAfter(deadline: .now() + 1.5) { [self] in
+                checking.remove(w)
+                if fine() { held.remove(w); rules.removeAll { $0.id == w }; targets = targets.filter { $0.value.app != w }; share(); return }
+                known.remove(w); DispatchQueue.main.async { Ask.shared.wants(w, was: had.name) }
+            }
+        }
         return true
     }
     private func rest() {

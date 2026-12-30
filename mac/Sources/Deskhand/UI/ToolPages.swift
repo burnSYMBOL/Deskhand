@@ -111,7 +111,6 @@ struct BatteryPage: View {
     @ObservedObject var watch = BatteryWatch.shared
     @State private var helper = Charge.hasHelper
     @State private var trouble: String?
-    @State private var once = false
     private var way: Charge.Way { Charge.way(store.p.limit) }
     var body: some View {
         FeaturePage(page: .battery) {
@@ -120,9 +119,14 @@ struct BatteryPage: View {
                     VStack(alignment: .leading, spacing: 14) {
                         HStack(alignment: .firstTextBaseline) {
                             Text("\(i.percent)%").font(.system(size: 40, weight: .semibold)).monospacedDigit()
-                            Text(i.words(limit: store.p.limitOn ? store.p.limit : 100)).font(.system(size: 13.5)).foregroundStyle(.secondary)
+                            Text(i.words(limit: store.p.limitOn && !side.facts.full.on ? store.p.limit : 100)).font(.system(size: 13.5)).foregroundStyle(.secondary)
                             Spacer()
-                            if store.p.limitOn, store.p.limit < 100, i.percent < 100 { Button(once ? "Charging to 100%" : "Charge to 100% this time") { once = true; side.send(.fullOnce) }.disabled(once || !i.plugged) }
+                            if store.p.limitOn, store.p.limit < 100 {
+                                if side.facts.full.on {
+                                    Text(i.plugged ? "Charging to 100% this time" : "Will charge to 100% when you plug in").font(.system(size: 12.5)).foregroundStyle(.secondary)
+                                    Button("Cancel") { side.send(.fullOnce(false)) }.help("Go back to stopping at \(store.p.limit)%")
+                                } else if i.percent < 100 { Button("Charge to 100% just once") { side.send(.fullOnce(true)) }.help("The limit comes back by itself afterward") }
+                            }
                         }
                         gauge(i)
                     }
@@ -327,6 +331,7 @@ final class Jobs: ObservableObject {
 }
 
 struct StartupPage: View {
+    @ObservedObject var store = Store.shared
     @ObservedObject var jobs = Jobs.shared
     @State private var by = 0
     @State private var system = false
@@ -336,6 +341,7 @@ struct StartupPage: View {
             PageHead(page: .startup)
             Picker("What to show", selection: $jobs.tab) { Text("Startup items").tag(0); Text("Processes").tag(1); Text("Services").tag(2) }.pickerStyle(.segmented).labelsHidden().controlSize(.large)
             if let t = jobs.trouble { Notice(symbol: "exclamationmark.triangle", text: t) }
+            if jobs.tab != 1 { Card { Switch("Tell me when something new starts by itself", "A small note with a button to turn it off. macOS tells about new login items itself", $store.p.startNews) } }
             if jobs.tab == 1 { processes } else { list }
         }
         .padding(.horizontal, 28).padding(.top, 34).padding(.bottom, 28)

@@ -20,8 +20,8 @@ public static class Program
     [STAThread]
     public static int Main(string[] args)
     {
-        if (args is ["--firewall", var pipe]) return Net.Helper(pipe);
-        if (args is ["--service"]) return Once.Serve();
+        Sys.Log = Log;
+        if (args is ["--firewall", var pipe]) return Keeper.Run(pipe, Once.Obey);
         if (args is ["--change", var change]) return Startup.Perform(change);
         if (args is ["--fix-wheel"]) return Wheel.Fix();
         if (args is ["--after", var before]) Updater.After(before); // an update: the one before has to end first
@@ -94,7 +94,7 @@ public sealed class App : Application
         // Deskhand was stopped before it could block these again, or programs were left waiting for an answer, or it has to watch for new ones.
         Task.Run(async () => { if ((left || Prefs.Now.AskOn || Prefs.Now.LogOn || Net.Left()) && await Net.Apply() is { } no) { Program.Log(no); Side.Trouble = Prefs.Now.AskOn ? "Nobody is watching for new apps. " + no : Prefs.Now.LogOn ? "The log isn't running. " + no : no; Side.Tell(); } });
         if (StartUp.On) StartUp.Set(true); // the program may have been moved since
-        Updater.Clean(); Prefs.Changed += AwakeApps.Update; AwakeApps.Update();
+        Updater.Clean(); Prefs.Changed += Homes.Update; Homes.Update(); Prefs.Changed += StartNews.Update; StartNews.Update(); Prefs.Changed += AwakeApps.Update; AwakeApps.Update();
         Input.Start(); SeamDrag.Changed(); Tray(); Prefs.Changed += Tray; Awake.Changed += () => Dispatcher.UIThread.Post(Tray);
         bool screen = Prefs.Now.AwakeScreen; Prefs.Changed += () => { if (screen != Prefs.Now.AwakeScreen) { screen = Prefs.Now.AwakeScreen; Awake.Again(); } };
         new Thread(() => { while (Program.ShowSignal!.WaitOne()) Dispatcher.UIThread.Post(() => Open()); }) { IsBackground = true }.Start();

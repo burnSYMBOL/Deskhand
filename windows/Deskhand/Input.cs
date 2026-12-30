@@ -6,7 +6,7 @@ namespace Deskhand;
 static unsafe class Input
 {
     static nint _hwnd, _hook; static Thread? _thread;
-    static readonly Win.Proc Proc = WndProc; static readonly Win.HookProc Hook = Mouse; static readonly Win.EventProc Front = (_, ev, _, _, _, _, _) => { SeamDrag.Changed(); try { if (ev == 3) { SetKeys(); AwakeApps.Front(); } } catch (Exception e) { Program.Log("Shortcuts: " + e.Message); } }; // kept here so they are never collected
+    static readonly Win.Proc Proc = WndProc; static readonly Win.HookProc Hook = Mouse; static readonly Win.EventProc Front = (_, ev, w, _, _, _, _) => { SeamDrag.Changed(); try { if (ev == 3) { SetKeys(); AwakeApps.Front(); Homes.Front(w); } } catch (Exception e) { Program.Log("Shortcuts: " + e.Message); } }; // kept here so they are never collected
     static readonly Dictionary<nint, Pad?> Pads = [];
     static SwipeTracker? _swipe; static nint _target; static long _quietUntil, _lastFrame;
     public static bool HasTouchpad { get; private set; }

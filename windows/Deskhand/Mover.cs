@@ -40,6 +40,13 @@ static class Mover
         return hit == 1 && p.Y >= top && p.Y - top <= 40 * Win.GetDpiForWindow(h) / 96 ? h : 0;
     }
 
+    /// <summary>For an app that just opened. Many put their window where it was last time a moment after it shows, so look once more.</summary>
+    public static void Settle(nint h, Spot s)
+    {
+        void Once() { if (!Movable(h) || Win.IsIconic(h)) return; if (s == Spot.Full ? !Win.IsZoomed(h) : s == Spot.Center || Win.IsZoomed(h) || !Win.Frame(h).Near(Slot(h, s, Prefs.Now.Gap))) Place(h, s); SeamDrag.Changed(); }
+        Work.Add(Once); Task.Delay(600).ContinueWith(_ => Work.Add(Once));
+    }
+
     public static Box Slot(nint h, Spot s, double gap)
     {
         var m = Win.Monitor(Win.MonitorFromWindow(h, 2)).Work;

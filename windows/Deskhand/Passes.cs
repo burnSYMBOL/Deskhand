@@ -127,7 +127,7 @@ public static class Backup
     static Prefs Tidy(Prefs p)
     {
         p.Gap = double.IsFinite(p.Gap) ? Math.Clamp(p.Gap, 0, 24) : 6; p.Passes = []; p.AskKnown = []; p.Welcomed = true; p.AwakeMinutes = Math.Clamp(p.AwakeMinutes, 0, 1440);
-        p.Layouts = [.. (p.Layouts ?? []).Where(l => l is { Sound: true })]; p.AwakeApps ??= [];
+        p.Layouts = [.. (p.Layouts ?? []).Where(l => l is { Sound: true })]; p.AwakeApps ??= []; p.Homes = [.. (p.Homes ?? []).Where(h => h is { Sound: true }).DistinctBy(h => h.App.Id)];
         if (!Shortcuts.GoodLead(p.Lead)) p.Lead = Shortcuts.FirstLead; if (Accent.Read(p.Accent) == null) p.Accent = Accent.First;
         p.Buttons = [.. p.Buttons.DistinctBy(b => b.Id)];
         foreach (var l in new[] { p.Blocked, p.SnapSkips, p.BarSkips }) l.RemoveAll(a => a is not { Path.Length: > 0, Name: not null });

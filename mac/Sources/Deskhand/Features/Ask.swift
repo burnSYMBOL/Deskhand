@@ -53,30 +53,43 @@ enum Maker: Equatable {
     private static var had: [String: Maker] = [:], lock = NSLock()
     static func seen(_ path: String) -> Maker? { lock.lock(); defer { lock.unlock() }; return had[path] }
     /// Reads the program from disk, so never on the main thread.
-    static func of(_ path: String) -> Maker {
-        if let m = seen(path) { return m }
+    static func of(_ path: String, again: Bool = false) -> Maker { if !again, let m = seen(path) { return m }; return read(path).maker }
+    /// Also what stays the same when the maker's name changes: the number Apple gave the maker. Empty without a known maker.
+    static func read(_ path: String) -> (maker: Maker, key: String) {
+        var team = ""
         var code: SecStaticCode?, info: CFDictionary?, need: SecRequirement?, m = Maker.nobody
         if SecStaticCodeCreateWithPath(URL(fileURLWithPath: path) as CFURL, [], &code) == errSecSuccess, let code {
             SecRequirementCreateWithString("anchor apple generic" as CFString, [], &need)
             let holds = SecStaticCodeCheckValidity(code, SecCSFlags(rawValue: kSecCSDoNotValidateResources), need) == errSecSuccess // the program itself, not every picture in it
             SecCodeCopySigningInformation(code, SecCSFlags(rawValue: kSecCSSigningInformation), &info)
             let c = ((info as? [String: Any])?[kSecCodeInfoCertificates as String] as? [SecCertificate])?.first
-            m = read(c.flatMap { SecCertificateCopySubjectSummary($0) as String? }, holds)
+            m = read(c.flatMap { SecCertificateCopySubjectSummary($0) as String? }, holds); team = (info as? [String: Any])?[kSecCodeInfoTeamIdentifier as String] as? String ?? ""
         }
-        lock.lock(); had[path] = m; lock.unlock(); return m
+        lock.lock(); had[path] = m; lock.unlock(); return (m, m == .nobody ? "" : m == .apple ? "Apple" : team.isEmpty ? m.text : team)
     }
 }
 
 /// The question, in the corner of the screen. It never takes the keyboard, so nobody says yes by typing. Main thread only.
 final class Ask: ObservableObject {
     static let shared = Ask()
-    struct Want: Identifiable, Equatable { let path: String; var maker: Maker?; var place: String?; var id: String { path } }
+    struct Want: Identifiable, Equatable { let path: String; var maker: Maker?; var place: String?; var was: String?; var id: String { path } }
     @Published private(set) var wants: [Want] = []
+    @Published private(set) var news: [StartNews.Item] = []
     private var panel: NSPanel?, later = Set<String>() // closed without an answer: held back until Deskhand starts again
 
-    func wants(_ path: String) {
+    /// Things that now start by themselves.
+    func starts(_ l: [StartNews.Item]) { if news != l { news = l; show() } }
+    func start(_ id: String, keep: Bool) {
+        guard let i = news.firstIndex(where: { $0.id == id }) else { return }
+        if keep { news.remove(at: i); show(); return }
+        news[i].busy = true; news[i].trouble = nil; show()
+        StartNews.off(news[i].job) { no in if let i = self.news.firstIndex(where: { $0.id == id }) { if no == nil { self.news.remove(at: i) } else { self.news[i].busy = false; self.news[i].trouble = no } }; self.show() }
+    }
+    /// `was` is who made it before, when that has changed.
+    func wants(_ path: String, was: String? = nil) {
+        guard Store.shared.p.askOn else { return }; if was != nil { Store.shared.p.askKnown.removeAll { $0 == path } }
         guard Store.shared.p.askOn, !later.contains(path), !wants.contains(where: { $0.path == path }) else { return }
-        wants.append(Want(path: path)); show()
+        wants.append(Want(path: path, was: was ?? Makers.has(path).flatMap { $0.key == "" ? nil : $0.name })); show()
         DispatchQueue.global(qos: .userInitiated).async { let m = Maker.of(path); DispatchQueue.main.async { if let i = self.wants.firstIndex(where: { $0.path == path }) { self.wants[i].maker = m } } }
     }
     func place(_ path: String, _ to: String) { if let i = wants.firstIndex(where: { $0.path == path }), wants[i].place == nil { wants[i].place = to } }
@@ -85,7 +98,7 @@ final class Ask: ObservableObject {
         wants.removeAll { $0.path == path }
         switch a {
         case .later: later.insert(path)
-        case .allow: later.remove(path); if !Store.shared.p.askKnown.contains(path) { Store.shared.p.askKnown.append(path) }
+        case .allow: later.remove(path); Makers.accept(path); if !Store.shared.p.askKnown.contains(path) { Store.shared.p.askKnown.append(path) }
         case .block: var p = Store.shared.p; if !p.askKnown.contains(path) { p.askKnown.append(path) }; p.block(AppRef(url: URL(fileURLWithPath: path))); Store.shared.p = p
         }
         show()
@@ -97,7 +110,7 @@ final class Ask: ObservableObject {
         show()
     }
     private func show() {
-        guard !wants.isEmpty else { panel?.orderOut(nil); panel = nil; return }
+        guard !wants.isEmpty || !news.isEmpty else { panel?.orderOut(nil); panel = nil; return }
         if panel == nil {
             let p = NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
             p.level = .statusBar; p.isOpaque = false; p.backgroundColor = .clear; p.hasShadow = true; p.isReleasedWhenClosed = false; p.hidesOnDeactivate = false; p.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
@@ -110,11 +123,11 @@ final class Ask: ObservableObject {
     }
     /// The first click counts, also when another app is in front.
     private final class Clicks: NSHostingView<AskCard> { override func acceptsFirstMouse(for e: NSEvent?) -> Bool { true } }
-    func fake(_ w: [Want]) { wants = w }
+    func fake(_ w: [Want], _ n: [StartNews.Item] = []) { wants = w; news = n }
 }
 
 /// The card is never the active window, and macOS would show its own buttons gray there.
-private struct CardButton: ButtonStyle {
+struct CardButton: ButtonStyle {
     let main: Bool
     func makeBody(configuration c: Configuration) -> some View {
         c.label.font(.system(size: 13, weight: .medium)).foregroundStyle(main ? .white : .primary).padding(.horizontal, 15).frame(height: 30)
@@ -126,14 +139,21 @@ struct AskCard: View {
     @ObservedObject var ask = Ask.shared
     @ObservedObject var paint = Store.shared // redraws when the accent color changes
     var body: some View {
+        Group { if ask.wants.isEmpty, let n = ask.news.first { StartCard(n: n, more: ask.news.count - 1) } else { question } }
+            .padding(16).frame(width: 360)
+            .background(Color.card, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(Color.line))
+    }
+    @ViewBuilder private var question: some View {
         if let w = ask.wants.first {
             let a = AppRef(url: URL(fileURLWithPath: w.path))
             VStack(alignment: .leading, spacing: 13) {
                 HStack(alignment: .top, spacing: 12) {
                     Image(nsImage: a.icon).resizable().frame(width: 42, height: 42)
                     VStack(alignment: .leading, spacing: 3) {
-                        Text("\(a.name) wants to go online").font(.system(size: 14, weight: .semibold)).fixedSize(horizontal: false, vertical: true)
-                        Text(w.maker?.text ?? " ").font(.system(size: 12)).foregroundStyle(w.maker == .nobody ? Color.warn : .secondary)
+                        Text(changed(w) ? "\(a.name) is not from the same maker any more" : "\(a.name) wants to go online").font(.system(size: 14, weight: .semibold)).fixedSize(horizontal: false, vertical: true)
+                        if changed(w), let was = w.was { Text("Before: \(was.prefix(1).lowercased() + was.dropFirst())").font(.system(size: 12)).foregroundStyle(.secondary) }
+                        Text(w.maker.map { changed(w) ? "Now: \($0.text.prefix(1).lowercased() + $0.text.dropFirst())" : $0.text } ?? " ").font(.system(size: 12)).foregroundStyle(w.maker == .nobody ? Color.warn : .secondary)
                         Text((w.path as NSString).abbreviatingWithTildeInPath).font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle).help(w.path)
                         if let p = w.place { Text("To \(p)").font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle) }
                     }
@@ -142,15 +162,13 @@ struct AskCard: View {
                         .buttonStyle(.plain).help("Decide later. It stays offline until then").accessibilityLabel("Decide later")
                 }
                 HStack(spacing: 8) {
-                    if ask.wants.count > 1 { Text("\(ask.wants.count - 1) more").font(.system(size: 11.5)).foregroundStyle(.secondary) }
+                    if ask.wants.count + ask.news.count > 1 { Text("\(ask.wants.count + ask.news.count - 1) more").font(.system(size: 11.5)).foregroundStyle(.secondary) }
                     Spacer()
                     Button("Keep offline") { ask.answer(w.path, .block) }.buttonStyle(CardButton(main: false))
                     Button("Allow") { ask.answer(w.path, .allow) }.buttonStyle(CardButton(main: true))
                 }
             }
-            .padding(16).frame(width: 360)
-            .background(Color.card, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(Color.line))
         }
     }
+    private func changed(_ w: Ask.Want) -> Bool { w.was != nil && w.maker.map { $0.text != w.was } ?? true }
 }

@@ -118,12 +118,7 @@ static unsafe class Win
     public static string Title(nint h) { var s = new StringBuilder(256); GetWindowTextW(h, s, 256); return s.ToString(); }
     public static string Class(nint h) { var s = new StringBuilder(128); GetClassNameW(h, s, 128); return s.ToString(); }
     public static uint Pid(nint h) { GetWindowThreadProcessId(h, out var p); return p; }
-    public static string? PathOf(uint pid)
-    {
-        var h = OpenProcess(0x1000, false, pid);
-        if (h == 0) return null;
-        try { var s = new StringBuilder(1024); uint n = 1024; return QueryFullProcessImageNameW(h, 0, s, ref n) ? s.ToString() : null; } finally { CloseHandle(h); }
-    }
+    public static string? PathOf(uint pid) => Sys.PathOf(pid);
     /// <summary>The window as you see it, without the invisible border Windows adds around it.</summary>
     public static Box Frame(nint h) { if (DwmGetWindowAttribute(h, 9, out Box r, sizeof(Box)) == 0 && r.Width > 0) return r; GetWindowRect(h, out r); return r; }
     [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)] struct MonitorNamed { public int Size; public Box Monitor, Work; public uint Flags; [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)] public string Name; }

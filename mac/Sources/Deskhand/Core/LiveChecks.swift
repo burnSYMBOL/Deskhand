@@ -47,6 +47,10 @@ enum LiveChecks {
         if what == "job" { jobCheck(); exit(bad == 0 ? 0 : 1) }
         if what == "bar" { barCheck(a.count > 3 ? a[3] : "."); exit(bad == 0 ? 0 : 1) }
         if what == "ask" { askCheck(a[3], a[4]); exit(bad == 0 ? 0 : 1) }
+        if what == "maker" { makerCheck(a[3], a[4]); exit(bad == 0 ? 0 : 1) }
+        if what == "news" { newsCheck(); exit(bad == 0 ? 0 : 1) }
+        if what == "homes" { homesCheck(a[3], a[4]); exit(bad == 0 ? 0 : 1) }
+        if what == "full" { fullCheck(); exit(bad == 0 ? 0 : 1) }
         if what == "side" { sideCheck(); exit(bad == 0 ? 0 : 1) }
         if what == "pass" { passCheck(a[3], a[4], a.count > 5 ? a[5] : "links"); exit(bad == 0 ? 0 : 1) }
         if what == "layout" { layoutCheck(a[3], a[4]); exit(bad == 0 ? 0 : 1) }
@@ -225,6 +229,51 @@ enum LiveChecks {
         ok(mine.contains { $0.stopped } && mine.contains { !$0.stopped && !$0.host.isEmpty && $0.port == 443 }, "the log has both its stopped tries and where it went after"); ok(v.contains { $0.path == loose && $0.stopped }, "and the loose program")
         print("    in the log:", v.count, "lines,", Set(v.map(\.name)).sorted().joined(separator: ", "), "| without an address:", v.filter { $0.host.isEmpty }.count, "| looks:", Journal.shared.looks)
         for f in [loose, page, Journal.file.path] { try? FileManager.default.removeItem(atPath: f) }; Firewall.shared.stop(); _ = bag
+    }
+    static func open(_ app: String, _ args: [String]) -> NSRunningApplication? {
+        let c = NSWorkspace.OpenConfiguration(); c.createsNewApplicationInstance = true; c.arguments = args; c.activates = false; var t: NSRunningApplication?
+        NSWorkspace.shared.openApplication(at: URL(fileURLWithPath: app), configuration: c) { x, _ in DispatchQueue.main.async { t = x } }; for _ in 0..<50 where t == nil { wait(0.1) }; return t
+    }
+    /// The test app is let online, but is made to look as if somebody else had signed it before.
+    static func makerCheck(_ app: String, _ to: String) {
+        log = to; FileManager.default.createFile(atPath: log, contents: nil)
+        var p = Prefs(); p.snapOn = false; p.mouseOn = false; p.barOn = false; p.mcOn = false; p.quitOn = false; p.menuIcon = false; p.netStays = false; p.askOn = true; p.askKnown = Newcomer.present() + [app]; Store.shared.p = p
+        Makers.keep(app, .init(key: "TEAM123", name: "Made by Example Games", stamp: "before")); Firewall.shared.update(); let bag = Store.shared.changed.sink { _ in Firewall.shared.update(); Ask.shared.update() }; wait(2.5)
+        guard let one = open(app, [log, "web", "hammer"]) else { ok(false, "the test app opens"); return }
+        var asked = 0.0; let t0 = Date(); for _ in 0..<120 where asked == 0 { wait(0.05); if Ask.shared.wants.contains(where: { $0.path == app && $0.was == "Made by Example Games" }) { asked = Date().timeIntervalSince(t0) } }
+        ok(asked > 0, String(format: "asks again about an app whose maker changed, %.1f s after it opened", asked)); wait(4)
+        ok(said("got") == 0 && said("stopped") > 2, "nothing got through: \(said("got")) of \(said("got") + said("stopped"))"); ok(Ask.shared.wants.first { $0.path == app }?.maker == .nobody && !Store.shared.p.askKnown.contains(app), "and says that nobody known made it now")
+        Ask.shared.answer(app, .allow); wait(4); ok(said("got") > 3 && Makers.has(app)?.key == "", "after Allow it is online, and remembered as it is now"); let was = said("got"); wait(2); ok(said("got") > was && Ask.shared.wants.allSatisfy { $0.path != app }, "without asking again")
+        kill(one.processIdentifier, SIGKILL); Firewall.shared.stop(); _ = bag
+    }
+    /// Charges for a few seconds with macOS's own limit, and puts it back. Only when that limit is on and holds the battery right now.
+    static func fullCheck() {
+        let limit = dh_limit_get(); guard let i = Charge.Info.read(), limit < 100, i.plugged, !i.charging, i.percent < 98 else { print("needs a battery that is held at macOS's limit"); exit(3) }
+        var p = Prefs(); p.limitOn = true; p.limit = Int(limit); Store.shared.p = p; Charge.update(); wait(1)
+        func until(_ s: Double, _ f: () -> Bool) -> Double { let t = Date(); while Date().timeIntervalSince(t) < s, !f() { wait(0.25) }; return Date().timeIntervalSince(t) }
+        Charge.once(true); let a = until(100) { Charge.Info.read()?.charging == true }; ok(Charge.Info.read()?.charging == true && Charge.full.begun, String(format: "charges past %d%% after %.1f s", limit, a)); print("    macOS says the limit is", dh_limit_get(), "| listening:", PowerNews.shared.listening)
+        Charge.once(false); let b = until(25) { dh_limit_get() == limit && Charge.Info.read()?.charging == false }; ok(dh_limit_get() == limit, "the limit of \(limit)% is back"); ok(Charge.Info.read()?.charging == false, String(format: "and holds again after %.1f s", b)); ok(PowerNews.shared.listening.isEmpty, "nothing listens any more")
+        if dh_limit_get() != limit { _ = dh_limit_set(limit) }
+    }
+    /// A real startup item that only runs `sleep`.
+    static func newsCheck() {
+        let tag = "com.deskhandcheck.news\(getpid())", f = NSHomeDirectory() + "/Library/LaunchAgents/\(tag).plist"; func write(_ c: [String]) { (["Label": tag, "ProgramArguments": c, "RunAtLoad": true] as NSDictionary).write(toFile: f, atomically: true) }
+        var p = Prefs(); p.startNews = true; Store.shared.p = p; StartNews.shared.update(); wait(3); ok(Ask.shared.news.isEmpty, "what is there already is no news")
+        write(["/bin/sleep", "60"]); Launch.ctl("bootstrap", "gui/\(getuid())", f); var t = 0.0; while t < 8, Ask.shared.news.isEmpty { wait(0.1); t += 0.1 }
+        ok(Ask.shared.news.map(\.job.label) == [tag] && Ask.shared.news.first?.maker == .apple, String(format: "tells about a new one within %.1f s", t))
+        if let n = Ask.shared.news.first { Ask.shared.start(n.id, keep: false); for _ in 0..<50 where !Ask.shared.news.isEmpty { wait(0.1) }; let j = Launch.jobs(service: false).first { $0.label == tag }; ok(Ask.shared.news.isEmpty && j?.on == false && j?.pid == nil, "Turn off turns it off") }
+        write(["/bin/sleep", "61"]); wait(4); ok(Ask.shared.news.isEmpty, "the same program again is no news"); write(["/bin/cat"]); wait(4); ok(Ask.shared.news.count == 1, "another program behind the same name is")
+        try? FileManager.default.removeItem(atPath: f); wait(4); ok(Ask.shared.news.isEmpty, "and the note goes when the entry does")
+        Launch.ctl("enable", "gui/\(getuid())/\(tag)"); Launch.ctl("bootout", "gui/\(getuid())/\(tag)"); p.startNews = false; Store.shared.p = p; StartNews.shared.update()
+    }
+    /// Opens the test app in the background. Needs Accessibility, but neither cursor nor keyboard.
+    static func homesCheck(_ app: String, _ to: String) {
+        guard AX.trusted else { print("needs Accessibility"); exit(2) }; log = to; FileManager.default.createFile(atPath: log, contents: nil)
+        let ref = AppRef(url: URL(fileURLWithPath: app)); var p = Prefs(); p.homes = [Home(app: ref, spot: .right)]; p.quitOn = false; Store.shared.p = p; Homes.shared.apps(); Live.shared.listen(); wait(0.5)
+        func go(_ s: Spot) -> NSRunningApplication? { guard let a = open(app, [log, "web"]) else { return nil }; pid = a.processIdentifier; wait(3); let f = windows().compactMap(\.frame), g = s.frame(in: NSScreen.screens[0].usable, gap: p.gap); ok(f.filter { near($0, g) }.count == 1 && f.count == 2, "opens in its place, and its second window is left alone (\(s.label))"); return a }
+        guard let one = go(.right) else { ok(false, "the test app opens"); return }
+        if let w = windows().first(where: { near($0.frame, Spot.right.frame(in: NSScreen.screens[0].usable, gap: p.gap)) }) { w.move(to: CGPoint(x: 200, y: 200)); wait(1.5); ok(abs((w.frame?.minX ?? 0) - 200) < 3, "after that it may be moved") }
+        kill(one.processIdentifier, SIGKILL); wait(1); p.homes[0].spot = .topLeft; Store.shared.p = p; Homes.shared.apps(); if let two = go(.topLeft) { p.homes = []; Store.shared.p = p; Homes.shared.apps(); kill(two.processIdentifier, SIGKILL) }
     }
     static func passCheck(_ app: String, _ to: String, _ kind: String) {
         log = to; FileManager.default.createFile(atPath: log, contents: nil)

@@ -25,7 +25,7 @@ final class BatteryIcon: NSObject, NSMenuDelegate {
         let was = info, wasLow = low; info = i; low = !i.plugged && IOPSGetBatteryWarningLevel() != kIOPSLowBatteryWarningNone
         guard was.map({ $0.percent != i.percent || $0.sign != i.sign }) ?? true || wasLow != low || button?.image == nil else { return }
         button?.image = low ? Self.picture(i.percent, i.sign, low: true, dark: dark) : Self.picture(i.percent, i.sign); button?.imagePosition = .imageTrailing; button?.font = Self.font; button?.title = "\(i.percent)%"; let p = Store.shared.now
-        button?.toolTip = "\(i.percent)%, \(i.words(limit: p.limitOn ? p.limit : 100).lowercased())"; button?.setAccessibilityLabel("Battery \(i.percent) percent")
+        button?.toolTip = "\(i.percent)%, \(i.words(limit: p.limitOn && !Charge.full.on ? p.limit : 100).lowercased())"; button?.setAccessibilityLabel("Battery \(i.percent) percent")
     }
     /// Whether the menu bar has white text. Only the red battery needs to know, macOS colors the other one.
     var dark: Bool { button?.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua, .vibrantLight, .vibrantDark]).map { $0 == .darkAqua || $0 == .vibrantDark } ?? false }
@@ -63,12 +63,12 @@ final class BatteryIcon: NSObject, NSMenuDelegate {
         m.removeAllItems(); guard let i = Charge.Info.read() else { return }; let p = Store.shared.p
         func add(_ t: String, _ s: Selector?, on: Bool = false) { let x = NSMenuItem(title: t, action: s, keyEquivalent: ""); x.target = self; x.state = on ? .on : .off; x.isEnabled = s != nil; m.addItem(x) }
         m.autoenablesItems = false
-        add("\(i.percent)%, \(i.words(limit: p.limitOn ? p.limit : 100).lowercased())", nil)
+        add("\(i.percent)%, \(i.words(limit: p.limitOn && !Charge.full.on ? p.limit : 100).lowercased())", nil)
         if let t = Self.left(i) { add(t, nil) }
         let use = p.batteryUse && !i.plugged ? BatteryUse.shares(BatteryUse.load(), span: 0).apps.prefix(3) : []
         if !use.isEmpty { m.addItem(.separator()); add("Used the most since unplugged", nil); for u in use { add("\(u.app.name), \(BatteryUse.text(u.percent))", #selector(settings)); m.items.last?.image = { let g = NSWorkspace.shared.icon(forFile: u.app.path); g.size = NSSize(width: 16, height: 16); return g }() } }
         m.addItem(.separator()); add("Stop charging at \(p.limit)%", #selector(limit), on: p.limitOn)
-        if p.limitOn, p.limit < 100, i.plugged, i.percent < 100 { add("Charge to 100% this time", #selector(once)) }
+        if p.limitOn, p.limit < 100, i.percent < 100 || Charge.full.on { add("Charge to 100% just once", #selector(once), on: Charge.full.on) }
         m.addItem(.separator()); add("Battery settings…", #selector(settings))
     }
     static func left(_ i: Charge.Info) -> String? {
@@ -80,6 +80,6 @@ final class BatteryIcon: NSObject, NSMenuDelegate {
     }
     static func time(_ minutes: Int) -> String { minutes < 60 ? "\(minutes) min" : "\(minutes / 60) h \(minutes % 60) min" }
     @objc private func limit() { Store.shared.p.limitOn.toggle() }
-    @objc private func once() { Charge.once() }
+    @objc private func once() { Charge.once(!Charge.full.on) }
     @objc private func settings() { AppDelegate.shared.showWindow(.battery) }
 }

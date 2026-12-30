@@ -34,6 +34,7 @@ struct Backup: Codable {
         if !HotKeys.goodLead(p.lead) { p.lead = HotKeys.firstLead }
         if RGB(p.accent) == nil { p.accent = Accent.first }
         p.layouts = p.layouts.filter { l in l.places.allSatisfy { p in [p.part.minX, p.part.minY, p.part.width, p.part.height].allSatisfy { $0.isFinite && abs($0) < 50 } } }
+        var homes = Set<String>(); p.homes = p.homes.filter { Home.spots.contains($0.spot) && homes.insert($0.id).inserted }
         var seen = Set<String>(); p.barButtons = p.barButtons.filter { seen.insert($0.id).inserted }
         for b in BarButton.builtIn where !seen.contains(b.id) { p.barButtons.append(b) }
         return p

@@ -29,6 +29,26 @@ enum Checks {
         // Battery
         ok(dh_should_hold(false, 80, 80, false) && dh_should_hold(true, 78, 80, false) && !dh_should_hold(true, 77, 80, false) && !dh_should_hold(true, 78, 80, true) && !dh_should_hold(false, 78, 80, false) && !dh_should_hold(true, 100, 100, false) && dh_should_hold(false, 95, 60, true), "when the battery is held")
         ok(Charge.way(80, mac: true, chip: true) == .macOS && Charge.way(75, mac: true, chip: true) == .helper && Charge.way(75, mac: true, chip: false) == .none && Charge.way(90, mac: false, chip: true) == .helper && Charge.way(100, mac: false, chip: false) == .macOS, "who keeps the limit")
+        typealias F = Charge.Full; let armed = F(on: true)
+        ok(F().next(percent: 60, plugged: true) == F() && armed.next(percent: 60, plugged: false) == armed && armed.next(percent: 60, plugged: true) == F(on: true, begun: true), "100% once waits for the charger, then begins")
+        ok(F(on: true, begun: true).next(percent: 99, plugged: true).on && F(on: true, begun: true).next(percent: 100, plugged: true) == F() && F(on: true, begun: true).next(percent: 85, plugged: false) == F(), "and ends when full, or when the charger goes")
+        // Startup news
+        func sj(_ f: String, _ p: String, start: Bool = true) -> Launch.Job { Launch.Job(label: "x", plist: URL(fileURLWithPath: "/Library/LaunchAgents/\(f)"), program: p, service: false, atStart: start) }
+        let old = sj("a.plist", "/Applications/A.app/Contents/1.2.3/a"), known: Set<String> = [StartNews.key(old), StartNews.key(sj("b.plist", "/b", start: false))]
+        ok(StartNews.fresh([old, sj("a.plist", "/Applications/A.app/Contents/1.10.0/a")], known: known).isEmpty, "an update of a known startup item is no news")
+        ok(StartNews.fresh([sj("a.plist", "/tmp/evil"), sj("c.plist", "/c"), sj("b.plist", "/b"), sj("d.plist", "/d", start: false)], known: known).map(\.program) == ["/tmp/evil", "/c", "/b"], "another program, a new entry and one that now starts by itself are")
+        ok(StartNews.ours(sj("com.deskhand.guard.plist", Bundle.main.bundlePath + "/Contents/MacOS/Deskhand")) && !StartNews.ours(sj("com.deskhand.guard.plist", "/tmp/Deskhand")), "Deskhand's own parts go by place, not by name")
+        // Makers
+        func made(_ k: String, _ n: String = "") -> Makers.Seen { .init(key: k, name: n, stamp: "") }
+        ok(Makers.judge(nil, made("A")) == .fine && Makers.judge(made(""), made("A")) == .fine && Makers.judge(made(""), made("")) == .fine && Makers.judge(made("A", "Made by A, Inc."), made("A", "Made by B")) == .fine, "a new name, a first maker or none at all is no reason to worry")
+        ok(Makers.judge(made("A", "Made by A"), made("B")) == .changed(from: "Made by A") && Makers.judge(made("A", "Made by A"), made("")) == .changed(from: "Made by A"), "another maker, or losing it, is")
+        ok(Maker.read("/System/Applications/Chess.app").key == "Apple", "reads who signed an app")
+        let mf = NSTemporaryDirectory() + "deskhandmaker\(getpid())"; try? "one".write(toFile: mf, atomically: true, encoding: .utf8); let ms = Makers.stamp(mf), dates = try? FileManager.default.attributesOfItem(atPath: mf)[.modificationDate]; usleep(20_000)
+        if let h = FileHandle(forWritingAtPath: mf) { h.write(Data("two".utf8)); try? h.close() }; try? FileManager.default.setAttributes([.modificationDate: dates as Any], ofItemAtPath: mf)
+        ok(ms != "" && Makers.stamp(mf) != ms && Maker.read(mf).key == "" && Makers.stamp("/nowhere") == "", "a changed file is noticed, also with the same size and date"); try? FileManager.default.removeItem(atPath: mf)
+        // Homes
+        var hp = Prefs(); hp.homes = [Home(app: AppRef(name: "A", path: "/A.app", bundleID: "a"), spot: .right), Home(app: AppRef(name: "A", path: "/A.app", bundleID: "a")), Home(app: AppRef(name: "B", path: "/B.app", bundleID: "b"), spot: .minimize)]
+        ok(Backup.tidy(hp).homes.map(\.spot) == [.right] && Home.spots.count == 16 && Prefs().homes.isEmpty && Store.read((try? JSONEncoder().encode(hp)) ?? Data())?.homes == hp.homes, "places for apps are kept, and a damaged file can't hold odd ones")
         ok(Admin.quote("it's a \"test\" $(x)") == "'it'\\''s a \"test\" $(x)'", "names can't become commands"); ok(Admin.script(["echo \"a\\b\""], why: "x").contains("\\\"a\\\\b\\\""), "nor end the script early")
         if let i = Charge.Info.read() { ok((1...100).contains(i.percent) && (1...100).contains(i.health) && (0...80).contains(i.heat), "battery facts make sense: \(i)") }
         // Battery in the menu bar

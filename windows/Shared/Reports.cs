@@ -1,10 +1,7 @@
-using System.Buffers.Binary;
 using System.Collections.Concurrent;
 using System.Net;
 using System.Net.Sockets;
-using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
-using System.Text;
 
 namespace Deskhand;
 
@@ -14,7 +11,7 @@ public readonly record struct Flow(string App, bool Stopped, bool Incoming, int 
     public bool Inside => IPAddress.IsLoopback(Address);
     /// <summary>Worth counting and noting. Looking up names, finding printers and the like is not.</summary>
     public bool Real => !Again && !Inside && !Address.IsIPv6LinkLocal && !Address.IsIPv6Multicast && !Address.Equals(IPAddress.Any) && !Address.Equals(IPAddress.IPv6Any)
-        && !(Address.AddressFamily == AddressFamily.InterNetwork && Address.GetAddressBytes() is var b && (b[0] >= 224 || b[3] == 255 && Protocol == 17))
+        && !(Address.AddressFamily == AddressFamily.InterNetwork && Address.GetAddressBytes() is { } b && (b[0] >= 224 || b[3] == 255 && Protocol == 17))
         && (Protocol == 6 || Protocol == 17 && Port is not (0 or 53 or 137 or 138 or 1900 or 5353 or 5355));
 }
 
@@ -27,8 +24,9 @@ static unsafe class Reports
     [DllImport("fwpuclnt")] static extern uint FwpmEngineGetOption0(nint engine, int option, out Value* value);
     [DllImport("fwpuclnt")] static extern uint FwpmEngineSetOption0(nint engine, int option, Value* value);
     [DllImport("fwpuclnt")] static extern void FwpmFreeMemory0(void** p);
-    [DllImport("fwpuclnt")] static extern uint FwpmNetEventSubscribe1(nint engine, Subscription* s, delegate* unmanaged[Stdcall]<void*, byte*, void> heard, void* context, out nint events);
+    [DllImport("fwpuclnt")] static extern uint FwpmNetEventSubscribe1(nint engine, Subscription* s, Hear heard, void* context, out nint events);
     [DllImport("fwpuclnt")] static extern uint FwpmNetEventUnsubscribe0(nint engine, nint events);
+    [UnmanagedFunctionPointer(CallingConvention.StdCall)] delegate void Hear(void* context, byte* e);
     [StructLayout(LayoutKind.Sequential)] struct Value { public int Type; public ulong Number; }
     [StructLayout(LayoutKind.Sequential)] struct Template { public long From, To; public uint N; public void* Conditions; }
     [StructLayout(LayoutKind.Sequential)] internal struct Subscription { public void* Template; public uint Flags; public Guid Session; }
@@ -50,13 +48,13 @@ static unsafe class Reports
         if (e == null || e->Type is not (Stopped or Allowed) || e->Detail == null || (e->Flags & need) != need || e->App.Data == null || e->App.Size < 2) return null;
         bool? incoming = e->Detail->Direction switch { 1 or 0x3900 => true, 0 or 0x3901 => false, _ => null }; if (incoming == null) return null;
         IPAddress a;
-        if (e->Version == 0) { Span<byte> b = stackalloc byte[4]; BinaryPrimitives.WriteUInt32BigEndian(b, e->Remote.A); a = new(b); }
-        else if (e->Version == 1) { a = new(new ReadOnlySpan<byte>(&e->Remote, 16)); if (a.IsIPv4MappedToIPv6) a = a.MapToIPv4(); } else return null;
+        if (e->Version == 0) { uint n = e->Remote.A; a = new([(byte)(n >> 24), (byte)(n >> 16), (byte)(n >> 8), (byte)n]); }
+        else if (e->Version == 1) { var b = new byte[16]; Marshal.Copy((nint)(&e->Remote), b, 0, 16); a = new(b); if (a.IsIPv4MappedToIPv6) a = a.MapToIPv4(); } else return null;
         return new(new string((char*)e->App.Data, 0, (int)(e->App.Size / 2)).TrimEnd('\0'), e->Type == Stopped, incoming.Value, e->Protocol, (e->Flags & 8) != 0 ? e->LocalPort : 0, a, (e->Flags & 16) != 0 ? e->RemotePort : 0, (e->Flags & 0x200) != 0 && e->Detail->Reason != 0);
     }
 
     static nint _engine, _events; static uint _before; static bool _changed; static BlockingCollection<Flow>? _queue; static volatile int _probe; static readonly ManualResetEventSlim Proof = new();
-    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvStdcall)])]
+    static readonly Hear Ear = Heard; // kept, because Windows holds on to it
     static void Heard(void* context, byte* e) { try { if (Read(e) is { } f) _queue?.TryAdd(f); } catch (Exception) { } } // nothing may be thrown into Windows
 
     /// <summary>Starts listening, and finds out with a connection from this program to itself whether Windows really reports.</summary>
@@ -70,15 +68,15 @@ static unsafe class Reports
         var q = _queue = new(50_000);
         new Thread(() => { foreach (var f in q.GetConsumingEnumerable()) { if (f.Inside && _probe != 0 && (f.Port == _probe || f.LocalPort == _probe) && !f.Stopped) Proof.Set(); heard(f); } }) { IsBackground = true, Name = "reports" }.Start();
         var t = new Template(); var s = new Subscription { Template = &t };
-        Must(FwpmNetEventSubscribe1(_engine, &s, &Heard, null, out _events), "Listening");
+        Must(FwpmNetEventSubscribe1(_engine, &s, Ear, null, out _events), "Listening");
         new Thread(() => { var no = "Windows didn't report a test connection."; bool yes = false; try { yes = Prove(); } catch (SocketException e) { no = e.Message; } proved(yes, no); }) { IsBackground = true, Name = "proof" }.Start();
     }
     static bool Prove()
     {
         for (int i = 0; i < 2; i++)
         {
-            Proof.Reset(); using var l = new TcpListener(IPAddress.Loopback, 0); l.Start(); _probe = ((IPEndPoint)l.LocalEndpoint).Port;
-            using (var c = new TcpClient()) { c.Connect(IPAddress.Loopback, _probe); if (Proof.Wait(4000)) { _probe = 0; return true; } }
+            Proof.Reset(); var l = new TcpListener(IPAddress.Loopback, 0); l.Start(); _probe = ((IPEndPoint)l.LocalEndpoint).Port;
+            try { using var c = new TcpClient(); c.Connect(IPAddress.Loopback, _probe); if (Proof.Wait(4000)) { _probe = 0; return true; } } finally { l.Stop(); }
         }
         _probe = 0; return false;
     }
@@ -110,14 +108,14 @@ static class Disks
     internal static string? Find(string app, List<(string Drive, string Device)> disks)
     {
         if (app.Length > 2 && app[1] == ':') return app;
-        if (app.StartsWith(@"\device\mup\", StringComparison.OrdinalIgnoreCase)) return @"\\" + app[12..];
-        foreach (var (drive, device) in disks) if (app.StartsWith(device + "\\", StringComparison.OrdinalIgnoreCase)) return drive + app[device.Length..];
+        if (app.StartsWith(@"\device\mup\", StringComparison.OrdinalIgnoreCase)) return @"\\" + app.Substring(12);
+        foreach (var (drive, device) in disks) if (app.StartsWith(device + "\\", StringComparison.OrdinalIgnoreCase)) return drive + app.Substring(device.Length);
         return null;
     }
     static string Spelled(string p)
     {
         if (p.StartsWith(@"\\")) return p;
-        try { var s = p[..2].ToUpperInvariant() + "\\"; foreach (var part in p[3..].Split('\\')) s = Directory.EnumerateFileSystemEntries(s, part).FirstOrDefault() ?? System.IO.Path.Combine(s, part); return s; }
+        try { var s = p.Substring(0, 2).ToUpperInvariant() + "\\"; foreach (var part in p.Substring(3).Split('\\')) s = Directory.EnumerateFileSystemEntries(s, part).FirstOrDefault() ?? System.IO.Path.Combine(s, part); return s; }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException) { return p; }
     }
 }
