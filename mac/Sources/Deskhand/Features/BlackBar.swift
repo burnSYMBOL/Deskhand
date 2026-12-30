@@ -37,7 +37,7 @@ final class BlackBar: NSObject {
     /// One of Deskhand's own icons tells whether the menu text is black or white. Only when all of them are hidden an empty place is added, which leaves a small gap.
     func attach() {
         seen = nil; watched = nil
-        let icon = AppDelegate.shared.menuButton ?? MenuCalendar.shared.button ?? Cup.shared.button, on = Store.shared.now.blackBar
+        let icon = AppDelegate.shared.menuButton ?? MenuCalendar.shared.button ?? BatteryIcon.shared.button ?? Cup.shared.button, on = Store.shared.now.blackBar
         if !on || icon != nil { if let probe { NSStatusBar.system.removeStatusItem(probe) }; probe = nil } else if probe == nil { probe = NSStatusBar.system.statusItem(withLength: 0) }
         guard on else { return }
         watched = icon ?? probe?.button

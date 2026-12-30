@@ -81,7 +81,7 @@ struct AwakePage: View {
                 Rule()
                 Switch("Keep the screen on too", nil, $store.p.awakeScreen)
                 Rule()
-                Switch("Show a cup in the menu bar", "Click to turn it on or off, right-click for how long", $store.p.awakeIcon)
+                Switch("Always show the cup in the menu bar", "Otherwise only while the Mac is kept awake. Click it to turn that on or off", $store.p.awakeIcon)
             }
             Text("Closing the lid still puts a MacBook to sleep.").font(.system(size: 12.5)).foregroundStyle(.secondary)
         }
@@ -118,7 +118,7 @@ struct BatteryPage: View {
                     VStack(alignment: .leading, spacing: 14) {
                         HStack(alignment: .firstTextBaseline) {
                             Text("\(i.percent)%").font(.system(size: 40, weight: .semibold)).monospacedDigit()
-                            Text(state(i)).font(.system(size: 13.5)).foregroundStyle(.secondary)
+                            Text(i.words(limit: store.p.limitOn ? store.p.limit : 100)).font(.system(size: 13.5)).foregroundStyle(.secondary)
                             Spacer()
                             if store.p.limitOn, store.p.limit < 100, i.percent < 100 { Button(once ? "Charging to 100%" : "Charge to 100% this time") { once = true; side.send(.fullOnce) }.disabled(once || !i.plugged) }
                         }
@@ -138,6 +138,7 @@ struct BatteryPage: View {
                         Rule(); Row(title: "Helper for limits below 80%", note: way == .helper ? "In use" : "Set up, but not needed now") { Button("Remove…") { if store.p.limit < 80 { store.p.limit = 80 }; trouble = Charge.remove(); helper = Charge.hasHelper } }
                     }
                 }
+                Card { Switch("Battery in the menu bar", "With the percentage. Click it for the time left and the limit", $store.p.batteryIcon) }
                 HStack(spacing: 12) {
                     fact("Health", i.health > 0 ? "\(i.health)%" : "–"); fact("Charge cycles", "\(i.cycles)"); fact("Temperature", i.heat > 0 ? String(format: "%.0f °C", i.heat) : "–"); fact(i.watts < 0 ? "Using" : "Charging with", String(format: "%.1f W", abs(i.watts)))
                 }
@@ -152,7 +153,6 @@ struct BatteryPage: View {
         case .none: "Not possible on this Mac"
         }
     }
-    private func state(_ i: Charge.Info) -> String { i.charging ? "Charging" : !i.plugged ? "On battery" : store.p.limitOn && i.percent >= store.p.limit - 5 && store.p.limit < 100 ? "Plugged in, held at the limit" : "Plugged in, not charging" }
     private func gauge(_ i: Charge.Info) -> some View {
         GeometryReader { g in
             let w = g.size.width, l = CGFloat(store.p.limit) / 100

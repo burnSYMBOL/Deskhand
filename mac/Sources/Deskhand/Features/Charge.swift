@@ -54,6 +54,9 @@ enum Charge {
 
     /// What the battery says about itself.
     struct Info: Equatable {
+        enum Sign { case none, charging, plugged }
+        var sign: Sign { charging ? .charging : plugged ? .plugged : .none }
+        func words(limit: Int) -> String { charging ? "Charging" : !plugged ? "On battery" : percent >= 100 ? "Full" : limit < 100 && percent >= limit - 5 ? "Plugged in, held at the limit" : "Plugged in, not charging" }
         var percent = 0, plugged = false, charging = false, cycles = 0, health = 0, heat = 0.0, watts = 0.0
         static func read() -> Info? {
             let s = IOServiceGetMatchingService(0, IOServiceMatching("AppleSmartBattery")); guard s != 0 else { return nil }; defer { IOObjectRelease(s) }

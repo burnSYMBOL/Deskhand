@@ -49,19 +49,21 @@ final class Awake {
     @objc private func pick(_ i: NSMenuItem) { if let n = i.representedObject as? Int { start(n) } else { stop() } }
 }
 
-/// An optional cup in the menu bar: a click turns it on or off, a right click shows for how long.
+/// The cup in the menu bar. Always there while the Mac is kept awake, so nobody has to wonder, and at other times if the user likes.
+/// A click turns it on or off, a right click shows for how long.
 final class Cup: NSObject {
     static let shared = Cup()
     private var item: NSStatusItem?
     func update() {
-        guard Store.shared.now.awakeIcon else { if let item { NSStatusBar.system.removeStatusItem(item) }; item = nil; return }
+        let on = Awake.shared.now.on, had = item != nil
+        defer { if had != (item != nil) { BlackBar.shared.attach() } }
+        guard on || Store.shared.now.awakeIcon else { if let old = item { DispatchQueue.main.async { NSStatusBar.system.removeStatusItem(old) } }; item = nil; return } // not in the middle of its own click
         if item == nil {
             let i = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength); i.autosaveName = "deskhand.cup"
             i.button?.target = self; i.button?.action = #selector(click); i.button?.sendAction(on: [.leftMouseUp, .rightMouseUp]); item = i
         }
-        let on = Awake.shared.now.on
         item?.button?.image = NSImage(systemSymbolName: on ? "cup.and.saucer.fill" : "cup.and.saucer", accessibilityDescription: on ? "Staying awake" : "May sleep")
-        item?.button?.toolTip = on ? "Staying awake. Click to let it sleep" : "Click to keep this Mac awake. Right-click for how long"
+        item?.button?.toolTip = on ? "Staying awake\(Awake.shared.now.until.map { " until " + $0.formatted(date: .omitted, time: .shortened) } ?? ""). Click to let it sleep" : "Click to keep this Mac awake. Right-click for how long"
     }
     var button: NSStatusBarButton? { item?.button }
     func press() { item?.button?.performClick(nil) }

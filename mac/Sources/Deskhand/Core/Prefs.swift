@@ -122,8 +122,9 @@ struct Prefs: Codable, Equatable {
     // Keep awake. Whether it is on is not a setting: it is off whenever Deskhand starts.
     var awakeMinutes = 0 // 0 is until it is turned off
     var awakeScreen = true
-    var awakeIcon = false
+    var awakeIcon = false // the cup also while the Mac may sleep; while it is kept awake the cup is always there
     // Battery
+    var batteryIcon = true // in the menu bar, with the percentage; only on Macs with a battery
     var limitOn = false
     var limit = 80
     // General

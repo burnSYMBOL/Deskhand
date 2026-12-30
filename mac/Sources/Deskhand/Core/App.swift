@@ -92,7 +92,7 @@ enum Engine {
     static func apply() {
         if AX.trusted { Taps.shared.start() }
         HotKeys.shared.update(); TextBar.shared.update(); MissionControl.shared.update(); QuitOnClose.shared.update(); Passes.shared.update(); Firewall.shared.update(); SeamDrag.shared.changed(); Pointer.shared.update()
-        MenuCalendar.shared.update(); Cup.shared.update(); Charge.update(); Journal.shared.set(Store.shared.p.logOn); DispatchQueue.main.async { BlackBar.shared.update() } // after the icons are there
+        MenuCalendar.shared.update(); BatteryIcon.shared.update(); Cup.shared.update(); Charge.update(); Journal.shared.set(Store.shared.p.logOn); DispatchQueue.main.async { BlackBar.shared.update() } // after the icons are there
     }
     static func apply(_ old: Prefs, _ new: Prefs) {
         if old.snapOn != new.snapOn || old.hotkeysOn != new.hotkeysOn || old.keys != new.keys || old.lead != new.lead || old.snapSkips != new.snapSkips { HotKeys.shared.update() }
@@ -109,7 +109,8 @@ enum Engine {
         if old.netOn != new.netOn || old.netStays != new.netStays || old.blocked != new.blocked { Guard.update() }
         if old.blackBar != new.blackBar || old.blackRound != new.blackRound || old.blackNotchOnly != new.blackNotchOnly { BlackBar.shared.update() }
         if old.calendarOn != new.calendarOn || old.calendarText != new.calendarText { MenuCalendar.shared.update(); BlackBar.shared.attach() }
-        if old.awakeIcon != new.awakeIcon { Cup.shared.update(); BlackBar.shared.attach() }
+        if old.batteryIcon != new.batteryIcon { BatteryIcon.shared.update(); BlackBar.shared.attach() }
+        if old.awakeIcon != new.awakeIcon { Cup.shared.update() }
         if old.awakeScreen != new.awakeScreen { Awake.shared.again() }
         if old.limitOn != new.limitOn || old.limit != new.limit { Charge.update() }
         if old.menuIcon != new.menuIcon { AppDelegate.shared.updateMenu(); BlackBar.shared.attach() }
