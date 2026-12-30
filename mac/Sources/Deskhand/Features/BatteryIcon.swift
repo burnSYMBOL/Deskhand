@@ -4,24 +4,22 @@ import IOKit.ps
 /// The battery in the menu bar, looking like macOS' own, with the percentage next to it. macOS says when something changes, so nothing is looked at in between.
 final class BatteryIcon: NSObject, NSMenuDelegate {
     static let shared = BatteryIcon()
-    private var item: NSStatusItem?, source: CFRunLoopSource?
+    private var item: NSStatusItem?
     private(set) var info: Charge.Info?
     var button: NSStatusBarButton? { item?.button }
 
     func update() {
         guard Store.shared.now.batteryIcon, let i = Charge.Info.read() else {
-            if let source { CFRunLoopRemoveSource(CFRunLoopGetMain(), source, .defaultMode) }; source = nil
-            if let item { NSStatusBar.system.removeStatusItem(item) }; item = nil; shade = nil; info = nil; return
+            if let item { NSStatusBar.system.removeStatusItem(item) }; item = nil; shade = nil; info = nil; PowerNews.shared.update(); return
         }
         if item == nil {
             let n = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength); n.autosaveName = "deskhand.battery"; n.button?.setAccessibilityIdentifier("battery")
             let m = NSMenu(); m.delegate = self; n.menu = m; item = n
             shade = n.button?.observe(\.effectiveAppearance) { [weak self] _, _ in DispatchQueue.main.async { guard let s = self, s.low, let i = s.info else { return }; s.button?.image = Self.picture(i.percent, i.sign, low: true, dark: s.dark) } }
         }
-        if source == nil, let s = IOPSNotificationCreateRunLoopSource({ _ in BatteryIcon.shared.look() }, nil)?.takeRetainedValue() { source = s; CFRunLoopAddSource(CFRunLoopGetMain(), s, .defaultMode) }
-        show(i)
+        show(i); PowerNews.shared.update()
     }
-    private func look() { if item != nil, let i = Charge.Info.read() { show(i) } }
+    func look() { if item != nil, let i = Charge.Info.read() { show(i) } }
     /// Only draws when the picture would be another one.
     private func show(_ i: Charge.Info) {
         let was = info, wasLow = low; info = i; low = !i.plugged && IOPSGetBatteryWarningLevel() != kIOPSLowBatteryWarningNone

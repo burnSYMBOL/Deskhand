@@ -1,6 +1,5 @@
 import AppKit
 import CPriv
-import IOKit.ps
 
 /// What an app took from the battery. Without a name it is the whole Mac: what left the battery in that time, and for how long.
 struct Drain: Codable, Equatable {
@@ -12,7 +11,7 @@ struct Drain: Codable, Equatable {
 }
 
 /// Keeps track of what uses the battery. macOS counts the energy of every program by itself. Deskhand reads those counters when macOS says that the
-/// percentage changed or the charger came or went, which takes a millisecond, and notes the difference. Nothing runs in between or while plugged in.
+/// percentage changed or the charger came or went, which takes a millisecond, and notes the difference. Nothing runs in between or while plugged in, and nothing at all unless the user turns this on.
 final class BatteryUse {
     static let shared = BatteryUse()
     static let keep = 30.0 * 86400, rest = "rest"
@@ -20,16 +19,15 @@ final class BatteryUse {
     private typealias Reading = (at: Date, percent: Int, counts: [pid_t: Count], clock: UInt64)
     typealias Count = (used: UInt64, started: UInt64)
     private let queue = DispatchQueue(label: "battery use", qos: .utility)
-    private var on = false, source: CFRunLoopSource?, last: Reading?, fresh = false
+    private var on = false, last: Reading?, fresh = false
     private(set) var looks = 0
 
     /// On the main thread.
     func update() {
-        let want = Store.shared.now.batteryUse && Charge.hasBattery; guard want != on else { return }; on = want
-        if want, let s = IOPSNotificationCreateRunLoopSource({ _ in BatteryUse.shared.changed() }, nil)?.takeRetainedValue() { source = s; CFRunLoopAddSource(CFRunLoopGetMain(), s, .defaultMode); queue.async { self.trim(); self.look() } }
-        else { if let source { CFRunLoopRemoveSource(CFRunLoopGetMain(), source, .defaultMode) }; source = nil; queue.async { self.last = nil } }
+        let want = Store.shared.now.batteryUse && Charge.hasBattery; guard want != on else { return }; on = want; PowerNews.shared.update()
+        queue.async { if want { self.trim(); self.look() } else { self.last = nil } }
     }
-    private func changed() { queue.async { self.look() } }
+    func changed() { if on { queue.async { self.look() } } }
     func clear() { queue.async { try? FileManager.default.removeItem(at: Self.file); self.last = nil; self.look() } }
     func finish() { queue.sync { if on { look(end: true) } } }
 
@@ -59,7 +57,8 @@ final class BatteryUse {
     /// The lines for the file: the whole Mac first, then every app that took at least a hundredth of it.
     static func drains(_ a: [pid_t: Count], _ b: [pid_t: Count], since: UInt64, percent: Double, full: Double, seconds: Double, at: Date, fresh: Bool, owner: (pid_t) -> AppRef?) -> [Drain] {
         var apps: [String: Drain] = [:]; let t = at.timeIntervalSince1970.rounded()
-        for (pid, j) in between(a, b, since: since) where j > 0.05 { guard let o = owner(pid) else { continue }; apps[o.id, default: Drain(at: t, app: o.id, name: o.name, path: o.path)].joules += j }
+        let use = between(a, b, since: since), least = max(0.05, use.values.reduce(0, +) / 1000) // not worth asking for a name
+        for (pid, j) in use where j > least { guard let o = owner(pid) else { continue }; apps[o.id, default: Drain(at: t, app: o.id, name: o.name, path: o.path)].joules += j }
         let sum = apps.values.reduce(0) { $0 + $1.joules }, all = max(percent / 100 * full, sum) // whole percents are coarse; the apps can't have used more than everything
         return [Drain(at: t, joules: all, full: full, seconds: seconds, fresh: fresh)] + apps.values.filter { $0.joules >= all / 100 }.sorted { $0.joules > $1.joules }
     }

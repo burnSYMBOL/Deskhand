@@ -115,8 +115,8 @@ public static unsafe class BatteryUse
     }
     public static List<Drain> Drains(Dictionary<uint, Count> a, Dictionary<uint, Count> b, long since, double gone, double seconds, long at, bool fresh, Func<uint, string, AppRef> owner)
     {
-        var apps = new Dictionary<string, Drain>(); double all = 0;
-        foreach (var (pid, s) in Between(a, b, since)) { all += s; if (s < .02) continue; var o = owner(pid, b[pid].Image); var id = (o.Path != "" ? o.Path : o.Name).ToLowerInvariant(); if (!apps.TryGetValue(id, out var d)) apps[id] = d = new() { At = at, Name = o.Name, Path = o.Path }; d.Cpu += s; }
+        var apps = new Dictionary<string, Drain>(); var use = Between(a, b, since); double all = use.Values.Sum(), least = Math.Max(.02, all / 1000); // not worth asking for a name
+        foreach (var (pid, s) in use) { if (s < least) continue; var o = owner(pid, b[pid].Image); var id = (o.Path != "" ? o.Path : o.Name).ToLowerInvariant(); if (!apps.TryGetValue(id, out var d)) apps[id] = d = new() { At = at, Name = o.Name, Path = o.Path }; d.Cpu += s; }
         return [new() { At = at, Cpu = all, Gone = gone, Seconds = seconds, Fresh = fresh }, .. apps.Values.Where(d => d.Cpu >= all / 100).OrderByDescending(d => d.Cpu)];
     }
 
@@ -165,7 +165,7 @@ public sealed partial class MainWindow
         FillBattery(b); FillUse(); if (!Program.Headless) Avalonia.Threading.Dispatcher.UIThread.Post(BatteryLook);
         return Ui.Col(16, Head("Battery", "See how full it is, and what has been using it."),
             Ui.Box(new Border { Padding = new(20, 16), Child = Ui.Col(12, Ui.Row(12, _batPercent, _batWords), _batBar) }),
-            Ui.CardOf(head, _useRows, Ui.Option("Keep track of battery use", "Only on this PC, for 30 days", Prefs.Now.BatteryUse, v => { Set(p => p.BatteryUse = v); _useShown = ""; FillUse(); })),
+            Ui.CardOf(head, _useRows, Ui.Option("Keep track of battery use", "Off by default. Kept only on this PC, for 30 days", Prefs.Now.BatteryUse, v => { Set(p => p.BatteryUse = v); _useShown = ""; FillUse(); })),
             Ui.Note("Windows doesn't tell apps how much energy each program takes, so this goes by how much work each gave the processor. The screen isn't counted, and it often takes the most."));
     }
     void FillBattery(Battery b)
@@ -197,7 +197,7 @@ public sealed partial class MainWindow
         if (_useRows == null) return; var P = Prefs.Now; var (gone, seconds, apps) = _use > 0 ? BatteryUse.Shares(Drains ?? [], _use - 1, Journal.Clock) : (0, 0, _nowUse ?? []); var key = _use + "|" + P.BatteryUse + Ui.Dark + apps.Count + gone; if (key == _useShown) return; _useShown = key; _useRows.Children.Clear();
         void Quiet(string t) { var x = Ui.T(t, 13, c: Ui.B(Ui.Soft)); x.HorizontalAlignment = HorizontalAlignment.Center; x.Margin = new(16, 22); _useRows.Children.Add(x); }
         if (_use == 0 && _nowUse == null) { Quiet("Measuring…"); return; } if (_use == 0 && apps.Count == 0) { Quiet("Nothing is working much right now."); return; }
-        if (_use > 0 && !P.BatteryUse) { Quiet("This is switched off."); return; } if (_use > 0 && apps.Count == 0) { Quiet("Nothing recorded yet. Deskhand notes it while the PC runs on its battery."); return; }
+        if (_use > 0 && !P.BatteryUse) { Quiet("Off. Once you turn it on, it shows what works from then on."); return; } if (_use > 0 && apps.Count == 0) { Quiet("Nothing recorded yet. Deskhand notes it while the PC runs on its battery."); return; }
         if (_use > 0) _useRows.Children.Add(new Border { Padding = new(16, 6, 16, 4), Child = Ui.Split(Ui.T($"{BatteryUse.Percent(gone)} of the battery went", 12.5, c: Ui.B(Ui.Soft)), Ui.T(Battery.Time((int)(seconds / 60)) + " on battery", 12.5, c: Ui.B(Ui.Soft))) });
         double top = Math.Max(apps[0].Percent, .1);
         foreach (var a in apps.Take(10))

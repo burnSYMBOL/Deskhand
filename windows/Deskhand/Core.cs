@@ -161,7 +161,7 @@ public sealed class Prefs
     public bool AskOn { get; set; }
     public List<string> AskKnown { get; set; } = [];
     public bool LogOn { get; set; }
-    public bool BatteryUse { get; set; } = true; // keep track of what works while on battery, on this PC only
+    public bool BatteryUse { get; set; } // keep track of what works while on battery, on this PC only
     public List<AppRef> Blocked { get; set; } = [];
     /// <summary>Blocked apps that may go online for a while. They end when Deskhand closes.</summary>
     public List<Pass> Passes { get; set; } = [];

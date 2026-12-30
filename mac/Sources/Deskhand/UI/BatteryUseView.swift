@@ -42,7 +42,7 @@ struct BatteryUseCard: View {
             if span == 0 {
                 let l = live.fake.map { $0.map { UseNow.Live(app: $0.app, watts: $0.percent / 5) } } ?? live.now
                 if let l { let top = max(l.first?.watts ?? 1, 0.5); ForEach(l.prefix(8)) { row($0.app, $0.watts / top, String(format: "%.2f W", $0.watts)) }; if l.isEmpty { quiet("Nothing is using much right now.") } } else { quiet("Measuring…") }
-            } else if !store.p.batteryUse { quiet("This is switched off.") }
+            } else if !store.p.batteryUse { quiet("Off. Once you turn it on, it shows what uses the battery from then on.") }
             else if s.total <= 0 { quiet("Nothing recorded yet. Deskhand notes it while the Mac runs on its battery.") }
             else {
                 HStack { Text("\(BatteryUse.text(s.total)) of a full battery"); Spacer(); Text(BatteryIcon.time(Int(s.seconds / 60)) + " on battery") }.font(.system(size: 12.5)).foregroundStyle(.secondary).padding(.horizontal, 16).padding(.top, 10).padding(.bottom, 4)
@@ -51,7 +51,7 @@ struct BatteryUseCard: View {
                 row(nil, rest / top, BatteryUse.text(rest))
             }
             Rule()
-            Switch("Keep track of battery use", "Only on this Mac, for 30 days", $store.p.batteryUse)
+            Switch("Keep track of battery use", "Off by default. Kept only on this Mac, for 30 days", $store.p.batteryUse)
         }
         .onAppear { load(); if span == 0 { live.start() } }.onDisappear { live.stop() }
         .onChange(of: span) { _, n in n == 0 ? live.start() : live.stop(); load() }.onChange(of: watch.info) { load() }

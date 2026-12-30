@@ -44,6 +44,7 @@ enum Checks {
         var older = dr.map { d -> Drain in var x = d; x.at -= 5 * 86400; return x }; older += older.map { d -> Drain in var x = d; x.at += 60; return x }
         let sh = BatteryUse.shares(older + dr, span: 0, now: bday), wk = BatteryUse.shares(older + dr, span: 2, now: bday); ok(sh.total == 2 && sh.seconds == 600 && sh.apps.map(\.app.name) == ["A", "B"] && abs(sh.apps[0].percent - 1.4) < 1e-9 && abs(wk.total - 6) < 1e-9, "percent of the battery, since unplugged or in a week")
         let tr = BatteryUse.trimmed(older + dr, now: bday); ok(tr.count == 6 && BatteryUse.shares(tr, span: 2, now: bday).total == wk.total && BatteryUse.trimmed(dr, now: bday.addingTimeInterval(31 * 86400)).isEmpty, "older days are packed by the hour, and gone after 30 days")
+        ok(!Prefs().batteryUse, "battery use is off unless wanted")
         var me: UInt64 = 0, born: UInt64 = 0; ok(dh_energy(getpid(), &me, &born) && me > 0 && born > 0 && BatteryUse.counts().count > 20, "macOS tells the energy of this person's programs")
         // Awake
         ok(Awake.label(90) == "1 hour 30 minutes" && Awake.label(0) == "Until I turn it off" && Awake.label(120) == "2 hours", "times in words")
