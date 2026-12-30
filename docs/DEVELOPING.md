@@ -20,12 +20,14 @@ One small app for windows, scrolling, selected text and internet access. Two nat
 | Let a blocked app online for a while: minutes, opens or connections | yes, time goes on when Deskhand is closed | yes, ends when Deskhand closes |
 | Save every setting in one file, restore it, and undo that | yes | yes |
 | Text bar: black glass, the accent color under the cursor | yes | yes |
-| Keep awake, with or without an end | yes, also a cup in the menu bar | yes, also in the menu by the clock |
+| Keep awake, with or without an end | yes, with a cup in the menu bar while it does | yes, also in the menu by the clock |
 | Startup items, processes and services | yes | yes |
 | Ask before a new app goes online (off at first) | yes | yes |
 | Log of connections, up to 30 days (off at first) | yes | yes |
 | Uninstall an app with its files elsewhere | yes | no, Windows has its own |
 | Black menu bar that hides the notch, menu bar calendar | yes | no |
+| What used the battery | yes, by energy | yes, by processor time |
+| Battery and percentage in the menu bar | yes | no, Windows has its own |
 | Stop charging at a percentage | yes | no, every maker does it differently |
 | Live list of every connection: app, address, port, type, state | also speed and stopped tries | yes |
 
@@ -68,6 +70,7 @@ A `Pass` lasts for a time, a number of opens or a number of connections (`Passes
 ## Tools
 
 - **Black menu bar** (`BlackBar`): a black strip between the wallpaper and the menu bar. macOS picks black or white menu text from the wallpaper file, not from what is behind the bar. Only when the text would be black, the picture is swapped for a copy with a black top, kept in Application Support; switching off or quitting puts the user's own back. One of Deskhand's icons tells the color of the text, and macOS reports when it changes.
+- **Battery use** (`BatteryUse`): on a Mac `proc_pid_rusage` gives the energy each of the user's programs has used since it started, without administrator rights. The counters are read when macOS reports a new percentage or a change of power source, about 1 ms each time, and only on battery. The differences go to `battery-use.log` next to the settings, by app. Programs of the system can't be read, and ones that start and end between two readings are missed; both are part of "the rest". On Windows the same is done with processor time from `NtQuerySystemInformation`, woken by `PowerSettingRegisterNotification`. The list "Right now" reads every 3 seconds, only while it is on screen.
 - **Charge limit** (`Charge`, `Limit.m`, `Sources/Power`): from 80 percent up macOS's own limit (26.4 and later) is used. It needs no password and works while the Mac sleeps. Below that, or on an older macOS, a small root helper works the chip's switch (`CHTE`, or `CH0B` and `CH0C`). It is only installed when the user asks, sleeps until macOS reports a battery change, takes nothing but a number from 20 to 100, and only from the person at the screen. Macs with firmware from macOS 26.7 or 27 no longer have that switch.
 - **Uninstall**: matches by bundle ID at a dot, so `com.maker.app` never takes files of `com.maker.apps`. Things that only share the name are shown but not ticked. Everything goes to the Trash and can be put back. `Uninstall.allowed` is the last word on what may be moved.
 - **Startup**: on the Mac `launchctl disable` and `enable`, on Windows the same marks Task Manager uses, so files and entries stay. Parts of macOS and Windows can't be changed. Processes are read every 3 seconds, only while that page is open.
@@ -92,4 +95,4 @@ A `Pass` lasts for a time, a number of opens or a number of connections (`Passes
 - Mac blocking works by cutting an app's connections as they open. `--live net <test app> <log> hammer` proves it against an app that never stops trying: run `netoff` beside it for comparison. It can't stop programs that run as the system, and it may also cut an app's connections to this same Mac.
 - Pointer speed on the Mac uses a private macOS call and has not been tried with a real mouse.
 - "Names" in the connection list asks your own name server which name belongs to an address. It can be switched off.
-- The Windows version has only been checked off-screen on a Mac. Keeping awake, startup items, services, processes, swiping, the shared line, smooth scrolling, the connection list, the text bar and the firewall need a run on a real PC.
+- The Windows version has only been checked off-screen on a Mac. Battery use, keeping awake, startup items, services, processes, swiping, the shared line, smooth scrolling, the connection list, the text bar and the firewall need a run on a real PC.

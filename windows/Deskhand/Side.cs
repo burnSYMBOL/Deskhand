@@ -58,6 +58,7 @@ public static class Side
                 case "raised": _asked?.TrySetResult(rest == "1"); break;
                 case "quit": App.Quit(); break;
                 case "clearlog": Journal.Clear(); break;
+                case "clearuse": BatteryUse.Clear(); break;
                 case "awake": if (int.TryParse(rest, out int n) && n >= 0) Awake.Start(n); else Awake.Stop(); break;
             }
         }

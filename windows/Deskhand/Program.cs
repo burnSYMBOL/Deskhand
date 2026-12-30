@@ -88,7 +88,7 @@ public sealed class App : Application
         Prefs.Load(); Paint();
         bool left = Prefs.Now.Passes.Count > 0; if (left) Prefs.Set(p => p.Passes = []);
         Prefs.Changed += Passes.Update; Prefs.Changed += SeamDrag.Changed;
-        Prefs.Changed += Ask.Update; Prefs.Changed += Journal.Update; Journal.Update(); life.Exit += (_, _) => Journal.Finish();
+        Prefs.Changed += Ask.Update; Prefs.Changed += Journal.Update; Journal.Update(); Prefs.Changed += BatteryUse.Update; BatteryUse.Update(); life.Exit += (_, _) => { Journal.Finish(); BatteryUse.Finish(); };
         // Deskhand was stopped before it could block these again, or programs were left waiting for an answer, or it has to watch for new ones.
         Task.Run(async () => { if ((left || Prefs.Now.AskOn || Net.Left()) && await Net.Apply() is { } no) { Program.Log(no); Side.Trouble = Prefs.Now.AskOn ? "Nobody is watching for new apps. " + no : no; Side.Tell(); } });
         if (StartUp.On) StartUp.Set(true); // the program may have been moved since
