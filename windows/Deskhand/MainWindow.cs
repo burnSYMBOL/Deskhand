@@ -113,8 +113,8 @@ public sealed partial class MainWindow : Window
     static Control Side(string a, string b, string t) => Ui.Col(9, Ui.Row(12, Ui.Icon(a, 40, null, 1.3), Ui.Icon(b, 20, Ui.B(Ui.Brand), 2.6)).Mid(), Ui.Note(t));
     static Control BarArt()
     {
-        var bar = TextBar.View(Prefs.Now.Buttons.Where(b => b.On && b.Kind != Act.Link).ToList(), _ => { }, true, out _); bar.IsHitTestVisible = false; bar.Margin = new(12, 12, 12, 2);
-        var words = Ui.Row(0, Ui.T("Meet at the ", 16), new Border { Background = Ui.B(Ui.Brand, .35), Child = Ui.T("old harbor market", 16) }, Ui.T(" at noon.", 16)); words.HorizontalAlignment = HorizontalAlignment.Center;
+        var bar = TextBar.View(Prefs.Now.Buttons.Where(b => b.On && b.Kind != Act.Link).ToList(), _ => { }, true, out _, Prefs.Now.BarSpell ? ["harbor", "harbour"] : null); bar.IsHitTestVisible = false; bar.Margin = new(12, 12, 12, 2);
+        var words = Ui.Row(0, Ui.T("Meet at the old ", 16), new Border { Background = Ui.B(Ui.Brand, .35), Child = Ui.T("harbur", 16) }, Ui.T(" market at noon.", 16)); words.HorizontalAlignment = HorizontalAlignment.Center;
         return new Viewbox { StretchDirection = StretchDirection.DownOnly, Child = Ui.Col(0, bar, words) }.Mid();
     }
 
@@ -174,6 +174,7 @@ public sealed partial class MainWindow : Window
         }
         return Ui.Col(16, Head("Text bar", "Select text in any app and a small bar appears next to it."), Ui.Stage(BarArt(), 150),
             Ui.Split(Ui.T("Buttons", 13, FontWeight.SemiBold), Ui.Push("New button", () => Edit(new BarButton { Custom = true }), icon: "plus")), Ui.CardOf([.. rows]),
+            Ui.CardOf(Ui.Option("Suggest spellings", "Select one misspelled word to see better ones, then click to swap it in. Works offline, and nothing you select leaves this PC.", P.BarSpell, v => Set(p => p.BarSpell = v, true))),
             Ui.T("Never show it in", 13, FontWeight.SemiBold), AppList(P.BarSkips, (p, l) => p.BarSkips = l, "It shows in every app. Password fields are always skipped."));
     }
     Control HomesCard()

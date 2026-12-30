@@ -91,6 +91,7 @@ struct Prefs: Codable, Equatable {
     // Text bar
     var barOn = true
     var barKeyboard = false
+    var barSpell = true
     var barButtons = BarButton.builtIn
     var barSkips: [AppRef] = []
     // Mission Control

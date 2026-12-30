@@ -6,9 +6,9 @@ struct BarPreview: View {
     @StateObject private var state = BarState()
     var body: some View {
         VStack(spacing: -8) {
-            BarView(buttons: store.p.barButtons.filter { $0.on && $0.kind != .link }, state: state) { _ in }.allowsHitTesting(false)
+            BarView(buttons: store.p.barButtons.filter { $0.on && $0.kind != .link }, words: store.p.barSpell ? ["harbor", "harbour"] : [], state: state) { _ in }.allowsHitTesting(false)
             HStack(spacing: 0) {
-                Text("Meet at the "); Text("old harbor market").background(Color.brand.opacity(0.35)); Text(" at noon.")
+                Text("Meet at the old "); Text("harbur").background(Color.brand.opacity(0.35)); Text(" market at noon.")
             }.font(.system(size: 16, design: .serif))
         }
     }
@@ -38,7 +38,11 @@ struct TextPage: View {
                     .padding(.horizontal, 14).padding(.vertical, 7)
                 }
             }
-            Card { Switch("Also show it when I select with the keyboard", nil, $store.p.barKeyboard) }
+            Card {
+                Switch("Suggest spellings", "Select one misspelled word to see better ones, then click to swap it in. Works offline, and nothing you select leaves this Mac.", $store.p.barSpell)
+                Rule()
+                Switch("Also show it when I select with the keyboard", nil, $store.p.barKeyboard)
+            }
             SectionTitle("Never show it in")
             AppList(apps: $store.p.barSkips, empty: "It shows in every app. Password fields are always skipped.")
         }

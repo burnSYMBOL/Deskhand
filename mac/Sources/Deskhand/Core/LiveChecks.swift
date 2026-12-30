@@ -65,7 +65,7 @@ enum LiveChecks {
         let front = NSWorkspace.shared.frontmostApplication, cursor = NSScreen.flip(NSEvent.mouseLocation)
         let ref = AppRef(name: "Check", path: a[3], bundleID: "com.deskhand.check")
         var p = Prefs(); p.snapOn = false; p.mouseOn = false; p.barOn = false; p.mcOn = false; p.quitOn = false; p.pickerOn = false; p.netOn = false; p.menuIcon = false; p.quitOnlyListed = true; p.quitOnly = [ref]; p.blocked = [ref]
-        switch what { case "windows": p.snapOn = true; case "seam": p.snapOn = true; p.dragOn = false; case "smooth": p.mouseOn = true; p.smoothOn = true; case "wheel": p.mouseOn = true; case "text": p.barOn = true; case "words": p.barOn = a.contains("bar"); case "mission": p.mcOn = true; case "quit": p.quitOn = true; case "net": p.netOn = true; case "rest": p.snapOn = true; p.mouseOn = true; p.barOn = true; p.mcOn = true; p.quitOn = true; default: break }
+        switch what { case "windows": p.snapOn = true; case "seam": p.snapOn = true; p.dragOn = false; case "smooth": p.mouseOn = true; p.smoothOn = true; case "wheel": p.mouseOn = true; case "text", "spell": p.barOn = true; case "words": p.barOn = a.contains("bar"); case "mission": p.mcOn = true; case "quit": p.quitOn = true; case "net": p.netOn = true; case "rest": p.snapOn = true; p.mouseOn = true; p.barOn = true; p.mcOn = true; p.quitOn = true; default: break }
         Store.shared.p = p
         Engine.apply()
         wait(0.4)
@@ -85,6 +85,7 @@ enum LiveChecks {
         case "seam": seamCheck()
         case "smooth": smoothCheck()
         case "text": textCheck()
+        case "spell": spellCheck()
         case "mission": missionCheck()
         case "words": wordsCheck()
         case "rest": restCheck(ref)
@@ -444,6 +445,24 @@ enum LiveChecks {
         wait(0.4); print("    wheel sent -2, app got", lines("scroll"))
     }
 
+    static func spellCheck() {
+        guard let w = windows().first(where: { $0.title == "Check window 2" }), let f = w.frame else { ok(false, "test window found"); return }
+        let saved = Clip.save(); defer { Clip.restore(saved) }
+        NSPasteboard.general.clearContents(); NSPasteboard.general.setString("mine", forType: .string)
+        let word = CGPoint(x: f.minX + 70, y: f.minY + 46); click(CGPoint(x: f.midX, y: f.maxY - 60)); wait(0.4)
+        guard let field = AX(pid: pid).child("AXFocusedUIElement") else { ok(false, "text field found"); return }
+        for (typed, want) in [("evvvhing", "everything"), ("recieve", "receive")] {
+            field.set("AXValue", "\(typed) is fine here" as CFString); wait(0.3); click(word, times: 2); wait(0.9)
+            guard let b = TextBar.shared.frame else { ok(false, "bar appears"); return }
+            shot("spell-\(typed)"); let ideas = Spelling.ideas(for: typed), font = NSFont.systemFont(ofSize: 13.5, weight: .semibold)
+            let wide = ideas.map { ($0 as NSString).size(withAttributes: [.font: font]).width + 24 }, all = wide.reduce(0, +) + CGFloat(ideas.count - 1)
+            click(CGPoint(x: b.midX - all / 2 + wide[0] / 2, y: b.minY + 12 + 17)); wait(0.9)
+            let now = field.string("AXValue") ?? ""; ok(now == "\(want) is fine here", "\(typed) becomes: \(now)")
+            ok(NSPasteboard.general.string(forType: .string) == "mine", "the clipboard is as it was"); ok(!TextBar.shared.isShowing && !held(), "bar gone, no key left held")
+            click(CGPoint(x: f.midX, y: f.maxY - 60)); wait(0.6)
+        }
+        field.set("AXValue", "lanterns is fine here" as CFString); wait(0.3); click(word, times: 2); wait(0.9); ok((TextBar.shared.frame?.height ?? 999) < 75, "a right word gets the plain bar: \(TextBar.shared.frame?.height ?? 0)")
+    }
     static func textCheck() {
         guard let w = windows().first(where: { $0.title == "Check window 2" }), let f = w.frame else { ok(false, "test window found"); return }
         let saved = Clip.save(); defer { Clip.restore(saved) }

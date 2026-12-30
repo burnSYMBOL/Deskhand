@@ -14,6 +14,7 @@ One small app for windows, scrolling, selected text and internet access. Two nat
 | Pointer speed | only for mice, put back when Deskhand quits | Windows' own setting |
 | Smooth scrolling for wheels that move in steps (off until switched on) | yes | yes |
 | Bar next to selected text, with your own buttons | yes | yes |
+| Better spellings for one misspelled word, offline | macOS' own checker and `words.txt` | Windows' own checker and `words.txt` |
 | Close and quit buttons in Mission Control | yes | Task View already has them |
 | Quit apps when their last window closes | yes | Windows apps already do |
 | Block apps from the internet | stays on when Deskhand is closed | Windows Firewall, stays when closed |
@@ -46,6 +47,7 @@ One small app for windows, scrolling, selected text and internet access. Two nat
     mac/Tests/guard.sh <Deskhand.app> <test app>           # blocking goes on when Deskhand is closed or crashes
     Deskhand --live own                                    # Deskhand's own window snaps and its page follows
     Deskhand --live keys                                   # changed shortcuts and apps left alone; moves nothing
+    Deskhand --live spell <test app> <log>                 # misspelled words really get replaced
     Deskhand --live <what> <test app> <log>                # real windows; only starts when the Mac has been idle for a minute
     dotnet windows/tools/Checks/bin/Release/net10.0/Checks.dll <folder>   # logic, clicks and page pictures, off-screen
 
@@ -56,6 +58,7 @@ Nothing: there are no routine checks. macOS and Windows say when a program start
 - **Blocking on the Mac** sleeps until something connects. The connection watcher reports ordinary sockets, and the kernel's log (`log stream`, `flow_entry_alloc`) names the program behind every connection made with Apple's networking library, about a millisecond after it opens. Deskhand then looks 200 times a second until 0.4 seconds after the last report. If the log can't be read (only administrators may), it keeps looking all the time instead, so blocking never depends on it.
 - **Mouse movement** only reaches Deskhand on the Mac while windows sit side by side or Mission Control is open. Whether any do is looked up once after a click, an app switch or a move (`Seam.any`, `Taps.follow`). Windows hands every movement to anyone who listens for clicks, so there Deskhand returns at once.
 - **The settings window** is a second copy of the program, started with `--window`, that talks to the main one over its input and output pipes (`Side`). Closing the window ends that program, so all of its memory is given back. The main program keeps and saves the settings.
+- **Spelling** (`Spelling`) is asked once, when one editable word gets selected. The system's checker goes first, in the languages the system is set to. `words.txt`, about 2,500 common English words, helps with typing so tangled that the checker has no idea; it is read for that word and let go. The checker itself stays loaded after its first use, and sleeps.
 - **While permission is missing** it looks every 2 seconds whether it has been given. That ends for good once it has.
 - `--live quietly <test app>` proves that there are no routine checks and that memory doesn't add up; `--live rest <test app> <log>` measures processor use; `--live net <test app> <log> quiet` has a silent app connect now and then while Deskhand sleeps.
 

@@ -161,6 +161,12 @@ enum Checks {
         ok(TextBar.buttons(for: sel("hi", edit: true), canPaste: true).map(\.id).prefix(3) == ["cut", "copy", "paste"], "editable: all three")
         ok(TextBar.address("https://x.com/?q={text}", "a&b c#é")?.absoluteString == "https://x.com/?q=a%26b%20c%23%C3%A9", "text is escaped"); ok(TextBar.address("example.com/{text}", "a")?.scheme == "https", "https added")
         ok(TextBar.recase("hello world", .title) == "Hello World", "title case")
+        for (typed, want) in [("evvvhing", "everything"), ("Evvvhing", "Everything"), ("teh", "the"), ("recieve", "receive"), ("tommorow", "tomorrow"), ("definately", "definitely"), ("becuase", "because"), ("wierd ", "weird"), ("seperate,", "separate"), ("beautful", "beautiful")] {
+            let t = Date(), got = Spelling.ideas(for: typed); ok(got.first == want && got.count <= 3, "\(typed) → \(got.joined(separator: ", ")) (\(Int(Date().timeIntervalSince(t) * 1000)) ms)")
+        }
+        for right in ["everything", "hello", "iPhone", "don’t", "London", "two words", "a@b.com", "/usr/bin", "12345", "x", "", "my_name", "zzqxjkvw"] { let got = Spelling.ideas(for: right); ok(got.isEmpty, "nothing to suggest for “\(right)”: \(got)") }
+        ok(Spelling.languages(["en-US", "pt-BR", "de-AT", "xx"], ["de", "en", "fr", "pt_BR"]) == ["en", "pt_BR", "de"], "only languages someone chose")
+        ok(Spelling.word(in: " (teh), ").map { $0.before + "the" + $0.after } == " (the), ", "what is around the word stays"); ok(Spelling.cased("the", like: "TEH") == "THE" && Spelling.cased("Paris", like: "paris") == "Paris", "capitals stay")
 
         var p = Prefs(); p.quitNever = [AppRef(name: "Unity Hub", path: "/Applications/Unity Hub.app", bundleID: "com.unity3d.unityhub")]
         ok(!QuitOnClose.shouldQuit("com.unity3d.unityhub", path: "", p), "Unity Hub is kept"); ok(QuitOnClose.shouldQuit("com.apple.TextEdit", path: "", p), "others quit"); ok(!QuitOnClose.shouldQuit("com.apple.finder", path: "", p), "Finder is kept")

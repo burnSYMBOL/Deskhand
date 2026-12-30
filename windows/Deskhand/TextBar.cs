@@ -41,7 +41,9 @@ static class TextBar
             var kind = Win.Class(f);
             if (Settle(last => Reader.Read(x, y, beam && last, kind), () => mine != _ticket, Thread.Sleep) is not { } s || mine != _ticket) return;
             bool paste = Clip.HasSomething;
-            Dispatcher.UIThread.Post(() => { if (mine == _ticket) Show(s, paste); });
+            List<string> words = [];
+            if (s is { Text: { } t, Editable: true } && Prefs.Now.BarSpell) try { words = Spelling.Ideas(t, f); } catch (Exception e) when (e is System.Runtime.InteropServices.COMException or InvalidCastException or NotSupportedException) { Program.Log("Spelling: " + e.Message); } // the bar still shows
+            Dispatcher.UIThread.Post(() => { if (mine == _ticket) Show(s, paste, words); });
         });
     }
     /// <summary>An app needs a moment to select the text, some more than others. Takes the answer once it is the same twice, and after 130 ms whatever there is.</summary>
@@ -62,15 +64,15 @@ static class TextBar
 
     public static void Hide() { if (_w == null) return; _ticket++; Dispatcher.UIThread.Post(() => { _w?.Close(); _w = null; _now = null; }); }
 
-    static void Show(Selected s, bool paste)
+    static void Show(Selected s, bool paste, List<string> words)
     {
         var list = Bar.For(s, Prefs.Now.Buttons, paste);
-        if (list.Count == 0) return;
+        if (list.Count == 0 && words.Count == 0) return;
         _w?.Close(); _now = s;
         var m = Win.Monitor(Win.MonitorFromPoint(new Win.Point { X = s.Where.Left, Y = s.Where.Top }, 2)).Work;
-        bool above = s.Where.Top - 70 > m.Top;
-        var view = View(list, Run, above, out var tip);
-        var w = _w = new Floating(true) { Content = view, SizeToContent = SizeToContent.WidthAndHeight, Position = new PixelPoint(s.Where.Left, Math.Max(m.Top, s.Where.Top - 70)) };
+        int room = words.Count > 0 && list.Count > 0 ? 105 : 70; bool above = s.Where.Top - room > m.Top;
+        var view = View(list, Run, above, out var tip, words, Correct);
+        var w = _w = new Floating(true) { Content = view, SizeToContent = SizeToContent.WidthAndHeight, Position = new PixelPoint(s.Where.Left, Math.Max(m.Top, s.Where.Top - room)) };
         w.Opacity = 0; w.Show();
         view.Measure(Size.Infinity); double k = w.RenderScaling; int bw = (int)Math.Ceiling(view.DesiredSize.Width * k), bh = (int)Math.Ceiling(view.DesiredSize.Height * k);
         int want = (s.Where.Left + s.Where.Right - bw) / 2, x = Math.Clamp(want, m.Left + 4, Math.Max(m.Left + 4, m.Right - bw - 4)), y = above ? s.Where.Top - bh + (int)(6 * k) : s.Where.Bottom - (int)(6 * k);
@@ -100,24 +102,38 @@ static class TextBar
     /// <summary>Black glass, lit from above. The accent color shows only under the cursor.</summary>
     static readonly IBrush Glass = new LinearGradientBrush { StartPoint = new(0, 0, RelativeUnit.Relative), EndPoint = new(0, 1, RelativeUnit.Relative), GradientStops = { new(Color.Parse("#4A4D55"), 0), new(Color.Parse("#26282D"), .5), new(Color.Parse("#141519"), .5), new(Color.Parse("#0B0C0F"), 1) } }.ToImmutable();
 
-    public static Control View(List<BarButton> list, Action<BarButton> run, bool above, out Control tip)
+    public static Control View(List<BarButton> list, Action<BarButton> run, bool above, out Control tip, List<string>? words = null, Action<string>? pick = null)
     {
-        var row = new StackPanel { Orientation = Avalonia.Layout.Orientation.Horizontal };
-        foreach (var b in list)
+        static StackPanel Row() => new() { Orientation = Avalonia.Layout.Orientation.Horizontal, HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Center };
+        static void Add(StackPanel row, Control face, string name, Action act)
         {
             if (row.Children.Count > 0) row.Children.Add(new Border { Width = 1, Height = 18, Background = Ui.B(Colors.White, .16) });
-            var c = Ui.Plain(b.Kind is Act.Cut or Act.Copy or Act.Paste ? Ui.T(b.Name, 13, FontWeight.Medium, Brushes.White) : Ui.Icon(b.Icon, 16, Brushes.White), b.Name, () => run(b));
-            c.Height = 34; c.Padding = new(12, 0); c.CornerRadius = new(0); ToolTip.SetTip(c, b.Name); ToolTip.SetShowDelay(c, 500);
+            var c = Ui.Plain(face, name, act);
+            c.Height = 34; c.Padding = new(12, 0); c.CornerRadius = new(0); ToolTip.SetTip(c, name); ToolTip.SetShowDelay(c, 500);
             c.PointerEntered += (_, _) => c.Background = Fade(Accent.Mix(Accent.Now.Fill, Colors.White, .16), Accent.Now.Fill); c.PointerExited += (_, _) => c.Background = Brushes.Transparent;
             row.Children.Add(c);
         }
-        var box = new Border { Background = Glass, CornerRadius = new(8), BorderThickness = new(1), BorderBrush = Fade(Color.FromArgb(102, 255, 255, 255), Color.FromArgb(36, 255, 255, 255)), ClipToBounds = true, HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Center, Child = row, BoxShadow = BoxShadows.Parse("0 3 10 0 #60000000") };
+        var row = Row(); var rows = Ui.Col(0);
+        if (words is { Count: > 0 })
+        {
+            var top = Row(); foreach (var w in words) Add(top, Ui.T(w, 13.5, FontWeight.SemiBold, Brushes.White), $"Change to “{w}”", () => pick?.Invoke(w));
+            rows.Children.Add(top); if (list.Count > 0) rows.Children.Add(new Border { Height = 1, Background = Ui.B(Colors.White, .16) });
+        }
+        rows.Children.Add(row);
+        foreach (var b in list) Add(row, b.Kind is Act.Cut or Act.Copy or Act.Paste ? Ui.T(b.Name, 13, FontWeight.Medium, Brushes.White) : Ui.Icon(b.Icon, 16, Brushes.White), b.Name, () => run(b));
+        var box = new Border { Background = Glass, CornerRadius = new(8), BorderThickness = new(1), BorderBrush = Fade(Color.FromArgb(102, 255, 255, 255), Color.FromArgb(36, 255, 255, 255)), ClipToBounds = true, HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Center, Child = rows, BoxShadow = BoxShadows.Parse("0 3 10 0 #60000000") };
         tip = new Avalonia.Controls.Shapes.Path { Data = Geometry.Parse(above ? "M0,0 L14,0 L7,6 Z" : "M0,6 L14,6 L7,0 Z"), Fill = Ui.B(above ? Color.Parse("#0B0C0F") : Color.Parse("#4A4D55")), HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Center };
         var all = above ? Ui.Col(0, box, tip) : Ui.Col(0, tip, box);
         all.Margin = new(12);
         return all;
     }
 
+    /// <summary>Types the picked word over the wrong one, and leaves spaces and commas around it alone.</summary>
+    static void Correct(string w)
+    {
+        if (_now?.Text is not { } t || Spelling.WordIn(t) is not { } old) return;
+        Hide(); Work.Add(() => Keyboard.Type(old.Before + w + old.After));
+    }
     static void Run(BarButton b)
     {
         if (_now is not { } s) return;

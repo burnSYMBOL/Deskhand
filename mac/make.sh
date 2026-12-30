@@ -12,6 +12,7 @@ rm -rf "$OUT"; mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources" "$W/i.ic
 cp "$(swift build -c release --arch arm64 --show-bin-path)/Deskhand" "$APP/Contents/MacOS/"
 strip -x "$APP/Contents/MacOS/Deskhand"
 mkdir "$APP/Contents/Helpers"; cp "$(swift build -c release --arch arm64 --show-bin-path)/Power" "$APP/Contents/Helpers/deskhand-power"; strip -x "$APP/Contents/Helpers/deskhand-power"
+cp ../words.txt "$APP/Contents/Resources/"
 swift Tests/Icon.swift "$W/i.png"
 for s in 16 32 128 256 512; do
   sips -z $s $s "$W/i.png" --out "$W/i.iconset/icon_${s}x${s}.png" >/dev/null

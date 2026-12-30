@@ -149,6 +149,7 @@ public sealed class Prefs
     public bool MouseOn { get; set; } = true;
     public bool SmoothOn { get; set; }
     public bool BarOn { get; set; } = true;
+    public bool BarSpell { get; set; } = true;
     public List<BarButton> Buttons { get; set; } = BarButton.BuiltIn();
     public List<AppRef> BarSkips { get; set; } = [];
     /// <summary>For how long to keep awake, 0 until it is turned off. Whether it is on is not a setting: it is off whenever Deskhand starts.</summary>

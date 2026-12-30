@@ -18,6 +18,7 @@
     <Compile Include="../Shared/*.cs" />
     <!-- The small helper travels inside Deskhand. -->
     <EmbeddedResource Include="../Helper/bin/Release/net48/Deskhand Helper.exe" LogicalName="helper" />
+    <EmbeddedResource Include="../../words.txt" LogicalName="words" />
     <PackageReference Include="Avalonia" Version="12.2.1" />
     <PackageReference Include="Avalonia.Desktop" Version="12.2.1" />
     <PackageReference Include="Avalonia.Themes.Fluent" Version="12.2.1" />

@@ -10,6 +10,8 @@ struct Selection {
     var frame: CGRect
     var editable: Bool
     var element: AX?
+    /// Better spellings, when it is one misspelled word that can be changed.
+    var words: [String] = []
 
     var link: URL? {
         guard let t = text?.trimmingCharacters(in: .whitespacesAndNewlines), !t.isEmpty, t.count < 2000, !t.contains(where: \.isWhitespace),
@@ -142,6 +144,7 @@ final class TextBar {
                     s = Selection(text: nil, frame: CGRect(x: point.x - 1, y: point.y - 10, width: 2, height: 20), editable: Self.menuAllows("X", pid: pid), element: nil)
                 }
             }
+            if let t = s?.text, s?.editable == true, Store.shared.now.barSpell { s?.words = Spelling.ideas(for: t) }
             DispatchQueue.main.async { if let s, mine == self.ticket { self.show(s) } }
         }
     }
@@ -177,13 +180,13 @@ final class TextBar {
 
     func show(_ s: Selection) {
         let list = Self.buttons(for: s, canPaste: NSPasteboard.general.canReadObject(forClasses: [NSString.self, NSImage.self, NSURL.self]))
-        guard !list.isEmpty else { return }
+        guard !list.isEmpty || !s.words.isEmpty else { return }
         hide()
         selection = s
         let p = NSPanel.overlay(level: .popUpMenu)
-        let above = s.frame.minY - 58 > (NSScreen.containing(s.frame.origin)?.usable.minY ?? 0)
+        let above = s.frame.minY - (s.words.isEmpty || list.isEmpty ? 58 : 93) > (NSScreen.containing(s.frame.origin)?.usable.minY ?? 0)
         let state = BarState()
-        let host = FirstClickView(rootView: BarView(buttons: list, above: above, state: state) { [weak self] in self?.run($0) })
+        let host = FirstClickView(rootView: BarView(buttons: list, words: s.words, above: above, state: state, pick: { [weak self] in self?.correct($0) }) { [weak self] in self?.run($0) })
         host.safeAreaRegions = []
         let size = host.fittingSize
         let screen = (NSScreen.containing(CGPoint(x: s.frame.midX, y: s.frame.midY)) ?? NSScreen.main)?.usable ?? .zero
@@ -208,6 +211,11 @@ final class TextBar {
     var isShowing: Bool { panel != nil }
     var frame: CGRect? { panel.map { NSScreen.flip($0.frame) } }
 
+    /// Puts the picked word where the wrong one is, and leaves spaces and commas around it alone.
+    private func correct(_ w: String) {
+        guard let t = selection?.text, let old = Spelling.word(in: t) else { return }
+        hide(); replace(old.before + w + old.after)
+    }
     private func run(_ b: BarButton) {
         guard let s = selection else { return }
         hide()
@@ -291,8 +299,10 @@ final class BarState: ObservableObject { @Published var nudge: CGFloat = 0 }
 struct BarView: View {
     @ObservedObject var paint = Store.shared // redraws when the accent color changes
     let buttons: [BarButton]
+    var words: [String] = []
     var above = true
     @ObservedObject var state: BarState
+    var pick: (String) -> Void = { _ in }
     let run: (BarButton) -> Void
     static let top = RGB(0x24262C).color, bottom = RGB(0x060709).color
     @State var over: String?
@@ -301,23 +311,27 @@ struct BarView: View {
     var body: some View {
         VStack(spacing: 0) {
             if !above { tip(up: true) }
-            HStack(spacing: 0) {
-                ForEach(Array(buttons.enumerated()), id: \.element.id) { i, b in
-                    if i > 0 { Rectangle().fill(.white.opacity(0.16)).frame(width: 1, height: 18) }
-                    Button { run(b) } label: {
-                        Group {
+            VStack(spacing: 0) {
+                if !words.isEmpty {
+                    HStack(spacing: 0) {
+                        ForEach(Array(words.enumerated()), id: \.element) { i, w in
+                            if i > 0 { line }
+                            part("word " + w, "Change to “\(w)”", { pick(w) }) { Text(w).font(.system(size: 13.5, weight: .semibold)) }
+                        }
+                    }
+                    if !buttons.isEmpty { Rectangle().fill(.white.opacity(0.16)).frame(height: 1).frame(maxWidth: .infinity) }
+                }
+                HStack(spacing: 0) {
+                    ForEach(Array(buttons.enumerated()), id: \.element.id) { i, b in
+                        if i > 0 { line }
+                        part(b.id, b.name, { run(b) }) {
                             if [.cut, .copy, .paste].contains(b.kind) { Text(b.name).font(.system(size: 13, weight: .medium)) }
                             else { Image(systemName: b.symbol).font(.system(size: 14, weight: .medium)) }
                         }
-                        .foregroundStyle(.white)
-                        .padding(.horizontal, 12).frame(height: 34)
-                        .background { if over == b.id { LinearGradient(colors: [Accent.now.fill.mix(.white, 0.16).color, Accent.now.fill.color], startPoint: .top, endPoint: .bottom) } }
-                        .contentShape(Rectangle())
                     }
-                    .buttonStyle(.plain).help(b.name).accessibilityLabel(b.name)
-                    .onHover { over = $0 ? b.id : (over == b.id ? nil : over) }
                 }
             }
+            .fixedSize()
             .background { ZStack(alignment: .top) { LinearGradient(colors: [Self.top, Self.bottom], startPoint: .top, endPoint: .bottom); LinearGradient(colors: [.white.opacity(0.2), .white.opacity(0.05)], startPoint: .top, endPoint: .bottom).frame(height: 17) } } // black glass, lit from above
             .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
             .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(LinearGradient(colors: [.white.opacity(0.4), .white.opacity(0.14)], startPoint: .top, endPoint: .bottom), lineWidth: 1))
@@ -328,6 +342,18 @@ struct BarView: View {
         .padding(12)
         .scaleEffect(shown ? 1 : 0.8, anchor: above ? .bottom : .top).opacity(shown ? 1 : 0)
         .onAppear { withAnimation(.spring(response: 0.22, dampingFraction: 0.7)) { shown = true } }
+    }
+    private var line: some View { Rectangle().fill(.white.opacity(0.16)).frame(width: 1, height: 18) }
+    private func part(_ id: String, _ name: String, _ act: @escaping () -> Void, @ViewBuilder _ face: () -> some View) -> some View {
+        Button(action: act) {
+            face()
+                .foregroundStyle(.white)
+                .padding(.horizontal, 12).frame(height: 34)
+                .background { if over == id { LinearGradient(colors: [Accent.now.fill.mix(.white, 0.16).color, Accent.now.fill.color], startPoint: .top, endPoint: .bottom) } }
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain).help(name).accessibilityLabel(name)
+        .onHover { over = $0 ? id : (over == id ? nil : over) }
     }
     private func tip(up: Bool) -> some View {
         Path { p in

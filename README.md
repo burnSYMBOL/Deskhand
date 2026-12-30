@@ -45,6 +45,8 @@ Deskhand puts the small helpers you'd usually collect one by one into a single a
 
 Cut, copy, paste, search or translate right where you are. Add buttons of your own, and pick any accent color.
 
+✍️ **Typed “evvvhing”?** Select it and the bar offers **everything**. One click swaps it in. It works offline, and nothing you select leaves your computer.
+
 <img src="docs/line.svg" alt="" width="100%">
 
 ## 🌐 Decide who goes online
