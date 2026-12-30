@@ -9,7 +9,7 @@ using Avalonia.Threading;
 
 namespace Deskhand;
 
-/// <summary>Which programs are new. The helper with administrator rights hears from Windows whenever a program starts, and holds a new one back until the user has answered.</summary>
+/// <summary>Which programs are new. The helper with administrator rights hears from Windows whenever a program starts, and holds a new one back. The user is asked when it tries to connect.</summary>
 public static partial class Newcomer
 {
     [GeneratedRegex(@"\\WindowsApps\\([^\\_]+)_[^\\]*__([^\\]+)\\", RegexOptions.IgnoreCase)] private static partial Regex StoreApp();
@@ -35,7 +35,8 @@ public static partial class Newcomer
         foreach (var p in Running()) all.Add(Key(p));
         return [.. all];
     }
-    internal static List<string> Running() { var l = new List<string>(); foreach (var p in System.Diagnostics.Process.GetProcesses()) using (p) if (p.Id > 4 && Win.PathOf((uint)p.Id) is { } x) l.Add(x); return l; }
+    internal static List<string> Running() => [.. Pids().Select(p => p.Path)];
+    internal static List<(uint Pid, string Path)> Pids() { var l = new List<(uint, string)>(); foreach (var p in System.Diagnostics.Process.GetProcesses()) using (p) if (p.Id > 4 && Win.PathOf((uint)p.Id) is { } x) l.Add(((uint)p.Id, x)); return l; }
 }
 
 /// <summary>Who signed a program. Says who made it, not whether it is safe.</summary>

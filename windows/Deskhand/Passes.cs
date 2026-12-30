@@ -25,22 +25,37 @@ public sealed record Pass(string App, DateTime? Until = null, int? Opens = null,
     }
 }
 
-/// <summary>Counts what each pass has used and blocks the app again when it is over. Runs in the main program, and only while there is a pass.</summary>
+/// <summary>Counts what each pass has used and blocks the app again when it is over. Sleeps until the time is up, or until the helper passes on that Windows reported a connection or a program.</summary>
 public static class Passes
 {
     public readonly record struct Use(int N, int Pid);
-    static readonly Dictionary<string, Use> _uses = []; static readonly Dictionary<string, HashSet<string>> _seen = []; static DispatcherTimer? _t; static bool _busy;
+    static readonly System.Collections.Concurrent.ConcurrentDictionary<string, Use> _uses = []; static readonly Dictionary<string, HashSet<string>> _seen = []; static DispatcherTimer? _t; static bool _busy;
     public static Dictionary<string, int> Used => _uses.ToDictionary(u => u.Key, u => u.Value.N);
 
-    /// <summary>After any change of the settings. Sleeps until the time is up; only opens and connections need looking, because Windows Firewall doesn't count.</summary>
+    /// <summary>After any change of the settings. The only thing with a clock is the end of a time. Should Windows' reports not work on this PC, connections and opens have to be looked up instead.</summary>
     public static void Update()
     {
         _t?.Stop(); _t = null; var all = Prefs.Now.Passes;
-        foreach (var k in _uses.Keys.Where(k => !all.Any(p => p.Id == k)).ToList()) { _uses.Remove(k); _seen.Remove(k); }
+        foreach (var k in _uses.Keys.Where(k => !all.Any(p => p.Id == k)).ToList()) { _uses.TryRemove(k, out _); _seen.Remove(k); }
         if (all.Count == 0) return;
-        var next = all.Any(p => p.Links != null) ? TimeSpan.FromMilliseconds(150) : all.Any(p => p.Opens != null) ? TimeSpan.FromSeconds(1) : all.Min(p => p.Until!.Value) - DateTime.UtcNow;
+        var looked = all.Where(p => p.Until != null || Looks(p)).ToList(); if (looked.Count == 0) return;
+        var next = looked.Any(p => p.Links != null) ? TimeSpan.FromMilliseconds(150) : looked.Any(p => p.Opens != null) ? TimeSpan.FromSeconds(1) : looked.Min(p => p.Until!.Value) - DateTime.UtcNow;
         _t = new() { Interval = TimeSpan.FromMilliseconds(Math.Clamp(next.TotalMilliseconds, 50, 3_600_000)) }; _t.Tick += (_, _) => _ = Look(); _t.Start();
     }
+    static bool Looks(Pass p) => p.Links != null ? Net.NoFlows : p.Opens != null && Net.NoStarts;
+    internal static bool Ticking => _t != null;
+    /// <summary>One connection was used.</summary>
+    internal static void Linked(string id) { if (Net.NoFlows || !Prefs.Now.Passes.Any(p => p.Id == id)) return; var u = _uses.GetValueOrDefault(id); _uses[id] = u with { N = u.N + 1 }; Side.Tell(); }
+    /// <summary>The helper has blocked the app again, because there were too many.</summary>
+    internal static void Over(string id) { if (Prefs.Now.Passes.FirstOrDefault(p => p.Id == id) is { } p) _ = End([p]); }
+    /// <summary>These of the app's programs run now.</summary>
+    internal static void Ran(string id, List<int> pids)
+    {
+        if (Net.NoStarts || Prefs.Now.Passes.FirstOrDefault(p => p.Id == id) is not { Opens: { } o } p) return;
+        var had = _uses.GetValueOrDefault(id); var use = _uses[id] = Step(had, pids); if (use.Pid == 0 && use.N >= o) _ = End([p]); else if (use.N != had.N) Side.Tell();
+    }
+    /// <summary>Nobody counts any more, so what is counted ends.</summary>
+    internal static void Lost() { var l = Prefs.Now.Passes.Where(p => p.Until == null).ToList(); if (l.Count > 0) _ = End(l); }
     static async Task Look()
     {
         if (_busy) return;
@@ -48,17 +63,18 @@ public static class Passes
         try
         {
             var passes = Prefs.Now.Passes.ToList(); var apps = Prefs.Now.Blocked.ToList();
-            var found = await Task.Run(() => passes.Where(p => p.Until == null).ToDictionary(p => p.Id, p => apps.FirstOrDefault(a => a.Id == p.App) is not { } a ? ([], []) : p.Opens != null ? (Running(a.Path), new List<string>()) : (new List<int>(), Connections(a.Path))));
+            var found = await Task.Run(() => passes.Where(Looks).ToDictionary(p => p.Id, p => apps.FirstOrDefault(a => a.Id == p.App) is not { } a ? ([], []) : p.Opens != null ? (Running(a.Path), new List<string>()) : (new List<int>(), Connections(a.Path))));
             var over = new List<Pass>(); var before = Used;
             foreach (var p in passes)
             {
                 if (p.Until is { } u) { if (u <= DateTime.UtcNow) over.Add(p); continue; }
+                if (!found.ContainsKey(p.Id)) continue;
                 var use = _uses.GetValueOrDefault(p.Id); var (pids, links) = found[p.Id];
                 if (p.Opens is { } o) { use = Step(use, pids); if (use.Pid == 0 && use.N >= o) over.Add(p); }
                 else { if (!_seen.TryGetValue(p.Id, out var seen)) _seen[p.Id] = seen = []; use = use with { N = use.N + links.Count(seen.Add) }; if (use.N > p.Links) over.Add(p); }
                 _uses[p.Id] = use;
             }
-            if (over.Count > 0) await End(over); else { if (!before.OrderBy(x => x.Key).SequenceEqual(Used.OrderBy(x => x.Key))) Side.Tell(); if (passes.All(p => p.Until != null)) Update(); }
+            if (over.Count > 0) await End(over); else { if (!before.OrderBy(x => x.Key).SequenceEqual(Used.OrderBy(x => x.Key))) Side.Tell(); if (!passes.Any(Looks)) Update(); }
         }
         catch (Exception e) { Program.Log("Counting: " + e.Message); }
         finally { _busy = false; }

@@ -67,7 +67,8 @@ A `Pass` lasts for a time, a number of opens or a number of connections (`Passes
 
 - On the Mac connections are counted as they open: one kernel log line for each made with Apple's networking library, and one watcher entry for each ordinary socket. The `uuid` in a watcher report names the program, not the connection, so `dh_watch_connections` numbers the connections itself; UDP sockets only count once they carried data, because programs open some just to find a route. Only administrators get this choice, because only they may read the log. If the log ends, the pass ends.
 - With Deskhand closed the background copy goes on with time passes and blocks the others, because nobody counts.
-- On Windows the helper with administrator rights puts every block back when Deskhand closes or crashes. Connections are counted about seven times a second while such a pass runs, so very short ones can be missed, and connections over UDP (such as QUIC) are not counted.
+- On Windows the helper with administrator rights puts every block back when Deskhand closes or crashes. It counts too: `Reports` subscribes to the Windows Filtering Platform (`FwpmNetEventSubscribe1`, with allowed connections switched on by keyword 16 and put back afterwards), and `Net.Doorman` blocks the app at the first connection over the limit. One connection can be reported several times, so the same ends within a minute count once. UDP counts too (such as QUIC), except for looking up names and finding devices. Opens come from `Win32_ProcessTrace`.
+- Nobody could try those reports on a real PC yet, so the helper first connects to itself and waits for the report. Without it (`flows 0`, `Net.NoFlows`) Deskhand looks by itself: about seven times a second for connections, once a second for opens and the log. A single real report later switches back.
 - `--live pass <test app> <log> exact|links|minutes|opens` proves it with a real app, and `--live side` uses the settings window the way a person would.
 
 ## Tools
@@ -86,9 +87,9 @@ A `Pass` lasts for a time, a number of opens or a number of connections (`Passes
 ## New apps and the log
 
 - **Ask first on the Mac** (`Ask.swift`, `Firewall.fresh`): a program nobody has answered for is cut off at its first report, which can be as early as its first address lookup, and stays off until there is an answer. What is on the Mac when the mode is switched on counts as answered for. Parts of macOS, and what is typed in Terminal, are never asked about. New programs are only held back while Deskhand runs.
-- **Ask first on Windows** (`Ask.cs`, `Net.Doorman`): the helper with administrator rights hears from Windows (`Win32_ProcessStartTrace`) when a program starts, blocks a new one in Windows Firewall at once and has Deskhand ask. So it asks at the start of a program, not at its first connection, and Windows wants its permission each time Deskhand starts. Rules that only wait for an answer go away when Deskhand closes.
+- **Ask first on Windows** (`Ask.cs`, `Net.Doorman`): the helper hears from Windows when a program starts and blocks a new one in Windows Firewall at once, without a word. The question comes when Windows reports that it tried to connect, as in simplewall. One whose start was missed is held at its first connection. Windows wants its permission each time Deskhand starts. Rules that only wait for an answer go away when Deskhand closes.
 - **Log on the Mac** (`Journal.swift`): nothing runs until macOS reports a connection; then `nettop` is read once, at most every two seconds. A connection that is over by then is noted without its address.
-- **Log on Windows** (`Journal.cs`): reads Windows' list of TCP connections once a second while the log is on, because Windows tells ordinary programs nothing. Shorter connections and UDP can be missed. Stopped tries don't show.
+- **Log on Windows** (`Journal.cs`): the helper passes on every connection Windows reports, so it needs administrator rights as well. Stopped tries don't show.
 - The log is one file next to the settings, only on this computer, kept for 30 days or 20 MB. Saved settings hold neither the log nor the list of programs.
 - `--live ask <app> <log>` tries it with a never-seen app and a loose program (`Tests/loose.c`, built as `Loose` next to the test app).
 

@@ -91,7 +91,7 @@ public sealed class App : Application
         Prefs.Changed += Passes.Update; Prefs.Changed += SeamDrag.Changed;
         Prefs.Changed += Ask.Update; Prefs.Changed += Journal.Update; Journal.Update(); Prefs.Changed += BatteryUse.Update; BatteryUse.Update(); life.Exit += (_, _) => { Journal.Finish(); BatteryUse.Finish(); };
         // Deskhand was stopped before it could block these again, or programs were left waiting for an answer, or it has to watch for new ones.
-        Task.Run(async () => { if ((left || Prefs.Now.AskOn || Net.Left()) && await Net.Apply() is { } no) { Program.Log(no); Side.Trouble = Prefs.Now.AskOn ? "Nobody is watching for new apps. " + no : no; Side.Tell(); } });
+        Task.Run(async () => { if ((left || Prefs.Now.AskOn || Prefs.Now.LogOn || Net.Left()) && await Net.Apply() is { } no) { Program.Log(no); Side.Trouble = Prefs.Now.AskOn ? "Nobody is watching for new apps. " + no : Prefs.Now.LogOn ? "The log isn't running. " + no : no; Side.Tell(); } });
         if (StartUp.On) StartUp.Set(true); // the program may have been moved since
         Updater.Clean(); Prefs.Changed += AwakeApps.Update; AwakeApps.Update();
         Input.Start(); SeamDrag.Changed(); Tray(); Prefs.Changed += Tray; Awake.Changed += () => Dispatcher.UIThread.Post(Tray);

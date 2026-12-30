@@ -222,13 +222,13 @@ public sealed partial class MainWindow : Window
     async Task ApplyNet(Action<Prefs>? change)
     {
         if (_netBusy) return;
-        _netBusy = true; var (before, passes, ask, known) = (Prefs.Now.Blocked.ToList(), Prefs.Now.Passes, Prefs.Now.AskOn, Prefs.Now.AskKnown); bool on = Prefs.Now.NetOn;
+        _netBusy = true; var (before, passes, ask, known, log) = (Prefs.Now.Blocked.ToList(), Prefs.Now.Passes, Prefs.Now.AskOn, Prefs.Now.AskKnown, Prefs.Now.LogOn); bool on = Prefs.Now.NetOn;
         if (change != null) Set(change);
         _netTrouble = null; FillNet();
         if (OperatingSystem.IsWindows())
         {
             _netTrouble = await Task.Run(Net.Apply);
-            if (_netTrouble != null) Set(p => { p.Blocked = before; p.Passes = passes; p.AskOn = ask; p.AskKnown = known; if (change == null) p.NetOn = !on; });
+            if (_netTrouble != null) Set(p => { p.Blocked = before; p.Passes = passes; p.AskOn = ask; p.AskKnown = known; p.LogOn = log; if (change == null) p.NetOn = !on; });
             else _stale = false;
         }
         _netBusy = false; if (_page is "Internet" or "Overview") Refresh();
@@ -357,7 +357,7 @@ public sealed partial class MainWindow : Window
         var (blocked, on) = (Prefs.Now.Blocked, Prefs.Now.NetOn);
         if (p.AskOn && p.AskKnown.Count == 0) p.AskKnown = await Task.Run(Newcomer.Present); // the programs on this PC, not on the one the file came from
         Prefs.Take(p); if (login != StartUp.On) StartUp.Set(login);
-        if (OperatingSystem.IsWindows()) { _netBusy = true; var no = await Task.Run(Net.Apply); _netBusy = false; if (no != null) { _fileTrouble = "Everything was restored except which apps are blocked. " + no; Set(x => { x.Blocked = blocked; x.NetOn = on; }); } }
+        if (OperatingSystem.IsWindows()) { _netBusy = true; var no = await Task.Run(Net.Apply); _netBusy = false; if (no != null) { _fileTrouble = "Everything was restored except which apps are blocked. " + no; Set(x => { x.Blocked = blocked; x.NetOn = on; x.LogOn = false; }); } }
     }
 
     Control GeneralPage()

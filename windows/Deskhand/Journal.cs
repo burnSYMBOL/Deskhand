@@ -27,22 +27,31 @@ public sealed class Visit
     public Visit Copy() => (Visit)MemberwiseClone();
 }
 
-/// <summary>Writes down which program connected where, if the user wants that. Windows has no way to tell an ordinary program about new connections,
-/// so while it is on this reads Windows' own list once a second, which takes about a thousandth of one. Off, it does nothing at all. The file stays on this PC.</summary>
+/// <summary>Writes down which program connected where, if the user wants that. While it is on, the helper with administrator rights
+/// passes on what Windows reports, and nothing happens in between. Should those reports not work on this PC, it reads Windows' own list once a second instead. Off, it does nothing at all. The file stays on this PC.</summary>
 public static unsafe class Journal
 {
     public const long Keep = 30L * 86400; const int Most = 20_000_000;
     public static string File = System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Deskhand", "connections.log");
-    static readonly Lock Gate = new(); static Timer? _look; static HashSet<string> _open = []; static readonly List<Visit> Batch = []; static long _wrote;
+    static readonly Lock Gate = new(); static Timer? _look; static HashSet<string> _open = []; static readonly List<Visit> Batch = []; static long _wrote; static Timer? _soon;
     public static long Clock => DateTimeOffset.UtcNow.ToUnixTimeSeconds();
 
     public static void Update()
     {
         lock (Gate)
         {
-            bool want = Prefs.Now.LogOn && OperatingSystem.IsWindows(); if (want == (_look != null)) return;
-            if (want) { _open = []; Trim(); _look = new(_ => { if (!Monitor()) return; }, null, 0, 1000); } else { _look!.Dispose(); _look = null; Write(); }
+            bool on = Prefs.Now.LogOn && OperatingSystem.IsWindows(), want = on && Net.NoFlows; if (on != _on) { _on = on; if (on) Trim(); else Write(); }
+            if (want == (_look != null)) return;
+            if (want) { _open = []; _look = new(_ => { if (!Monitor()) return; }, null, 0, 1000); } else { _look!.Dispose(); _look = null; Write(); }
         }
+    }
+    static bool _on;
+    internal static bool Ticking => _look != null;
+    /// <summary>Windows reported a connection. Several in a row are written together, three seconds after the first.</summary>
+    internal static void Heard(Visit v)
+    {
+        v.Name = v.Path == "" ? "Windows" : Traffic.Name(v.Path).Name;
+        lock (Gate) { if (!Prefs.Now.LogOn || _look != null) return; Add(v); if (_soon == null) _soon = new(_ => { lock (Gate) { _soon?.Dispose(); _soon = null; Write(); } }, null, 3000, Timeout.Infinite); }
     }
     static bool Monitor()
     {
@@ -134,12 +143,12 @@ public sealed partial class MainWindow
             var m = new MenuFlyout(); void Add(string t, Action a) { var i = new MenuItem { Header = t, IsEnabled = Visits?.Count > 0 }; i.Click += (_, _) => a(); m.Items.Add(i); }
             Add("Save as a spreadsheet…", () => _ = SaveLog()); Add("Clear the log…", () => ClearLog()); m.ShowAt(more);
         }); more.Width = more.Height = 30;
-        var keep = Ui.Switch("Keep a log", P.LogOn, v => { Set(p => p.LogOn = v); _logShown = ""; FillLog(); }, .85);
+        var keep = Ui.Switch("Keep a log", P.LogOn, v => _ = ApplyNet(p => p.LogOn = v), .85);
         var bar = new Grid { ColumnDefinitions = new("Auto,Auto,Auto,*,Auto"), ColumnSpacing = 12, Margin = new(14, 5) }; Control[] cells = [Ui.Row(9, Ui.T("Keep a log", 12.5), keep), Ui.Pick("Time", [.. Journal.Spans.Select(s => s.Name)], _span, i => { _span = i; FillLog(); }), Ui.Icon("search", 14, Ui.B(Ui.Soft)), find, more];
         for (int i = 0; i < cells.Length; i++) { Grid.SetColumn(cells[i], i); bar.Children.Add(cells[i]); }
         _logLeft = new StackPanel { Margin = new(6), Spacing = 2 }; _logRight = new Border { BorderBrush = Ui.B(Ui.Line), BorderThickness = new(1, 0, 0, 0) };
         var body = new Grid { ColumnDefinitions = new("290,*") }; body.Children.Add(new ScrollViewer { Content = _logLeft }); Grid.SetColumn(_logRight, 1); body.Children.Add(_logRight);
-        var foot = Ui.Note("Unknown isn't the same as harmful, and this list can't spot a virus by itself. If something looks wrong, cut it off here, then check the program. Connections shorter than a second can be missed."); foot.Margin = new(14, 8);
+        var foot = Ui.Note("Unknown isn't the same as harmful, and this list can't spot a virus by itself. If something looks wrong, cut it off here, then check the program."); foot.Margin = new(14, 8);
         var box = new DockPanel(); var strip = new Border { Child = bar, BorderBrush = Ui.B(Ui.Line), BorderThickness = new(0, 0, 0, 1) }; var low = new Border { Child = foot, BorderBrush = Ui.B(Ui.Line), BorderThickness = new(0, 1, 0, 0) }; DockPanel.SetDock(strip, Dock.Top); DockPanel.SetDock(low, Dock.Bottom); box.Children.AddRange([strip, low, body]);
         var card = Ui.Box(box); card.Margin = new(0, 14, 0, 0); Grid.SetRow(card, 1); var all = new Grid { RowDefinitions = new("Auto,*"), Margin = new(24, 24, 24, 20) }; all.Children.Add(top); all.Children.Add(card);
         FillLog(); if (!Program.Headless) _ = ReadLog(); return all;
@@ -193,7 +202,7 @@ public sealed partial class MainWindow
     {
         var P = Prefs.Now; bool busy = false;
         async void Turn(bool on, bool all) { if (busy || _netBusy) return; busy = true; var known = on && !all ? await Task.Run(Newcomer.Present) : []; await ApplyNet(p => { p.AskOn = on; p.AskKnown = known; }); if (_netTrouble != null && on) { Set(p => p.AskOn = false); Refresh(); } }
-        var s = Ui.Switch("Ask before a new app goes online", P.AskOn, v => Turn(v, false), .85); s.IsEnabled = P.NetOn && !_netBusy; ToolTip.SetTip(s, "A new app is kept offline from its first start until you answer"); var r = Ui.Row(9, Ui.T("Ask before a new app goes online", 12.5), s); if (!P.AskOn) return r;
+        var s = Ui.Switch("Ask before a new app goes online", P.AskOn, v => Turn(v, false), .85); s.IsEnabled = P.NetOn && !_netBusy; ToolTip.SetTip(s, "You are asked when a new app first tries to connect. Until you answer it stays offline"); var r = Ui.Row(9, Ui.T("Ask before a new app goes online", 12.5), s); if (!P.AskOn) return r;
         Button more = null!; more = Ui.Plain(Ui.Icon("more", 16, Ui.B(Ui.Soft), 3), "Options for asking", () => { var m = new MenuFlyout(); void Add(string t, bool all) { var i = new MenuItem { Header = t }; i.Click += (_, _) => Turn(true, all); m.Items.Add(i); } Add("Ask about the apps I already have too", true); Add("Only ask about apps that are new from now on", false); m.ShowAt(more); }); more.Width = more.Height = 28; more.VerticalAlignment = VerticalAlignment.Center; r.Children.Add(more); return r;
     }
 }
