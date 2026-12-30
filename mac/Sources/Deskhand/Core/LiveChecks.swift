@@ -42,6 +42,7 @@ enum LiveChecks {
             for x in all where a.count < 4 || a[3...].contains(x.name) { let l = Uninstall.leftovers(of: x, among: all); print("\(x.name) [\(x.bundleID)]"); for p in l { print(p.sure ? "   + " : "   ? ", p.url.path.replacingOccurrences(of: NSHomeDirectory(), with: "~")); if p.sure { owner[p.url.path, default: []].append(x.name) } } }
             print("claimed by more than one app:"); for (k, v) in owner where v.count > 1 { print("   ", k, v) }; print(String(format: "%.1f s", Date().timeIntervalSince(t0))); exit(0)
         }
+        if what == "use" { useCheck(); exit(bad == 0 ? 0 : 1) }
         if what == "still" { stillCheck(); exit(bad == 0 ? 0 : 1) }
         if what == "job" { jobCheck(); exit(bad == 0 ? 0 : 1) }
         if what == "bar" { barCheck(a.count > 3 ? a[3] : "."); exit(bad == 0 ? 0 : 1) }
@@ -217,21 +218,30 @@ enum LiveChecks {
         Launch.ctl("bootout", "gui/\(getuid())/\(tag)"); try? FileManager.default.removeItem(at: au2)
     }
     /// The black menu bar, calendar and cup, for a few seconds in the real menu bar. Needs neither cursor nor permission.
+    /// A program that keeps a processor core busy for three seconds has to show up with its energy, and the file has to hold it.
+    static func useCheck() {
+        BatteryUse.file = FileManager.default.temporaryDirectory.appendingPathComponent("deskhand-use.log"); try? FileManager.default.removeItem(at: BatteryUse.file)
+        let a = BatteryUse.counts(), at = mach_absolute_time(), t = Process(); t.executableURL = URL(fileURLWithPath: "/usr/bin/yes"); t.standardOutput = FileHandle.nullDevice; try? t.run(); wait(3)
+        let t0 = Date(), b = BatteryUse.counts(), ms = Date().timeIntervalSince(t0) * 1000, use = BatteryUse.between(a, b, since: at); t.terminate(); let j = use[t.processIdentifier] ?? 0
+        ok(j > 1, String(format: "a busy program took %.1f joules in 3 seconds, %.1f watts", j, j / 3)); ok(use.values.reduce(0, +) >= j, "\(b.count) programs read"); ok(ms < 50, String(format: "in %.1f ms", ms))
+        let i = Charge.Info.read(); ok((i?.full ?? 0) > 50_000 && i!.full < 500_000, String(format: "a full battery holds %.0f Wh", (i?.full ?? 0) / 3600))
+        for x in BatteryUse.drains(a, b, since: at, percent: 0, full: i?.full ?? 1, seconds: 3, at: Date(), fresh: true, owner: BatteryUse.owner).prefix(6) { print(String(format: "    %6.1f J  ", x.joules) + (x.name.isEmpty ? "everything" : x.name)) }
+    }
     static func barCheck(_ dir: String) {
         func strip() -> CGRect? {
             (CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] ?? []).first { $0["kCGWindowOwnerPID"] as? Int32 == getpid() && ($0["kCGWindowLayer"] as? Int ?? 0) < 0 }.flatMap { CGRect(dictionaryRepresentation: $0["kCGWindowBounds"] as! CFDictionary) }
         }
-        func items() -> Int { [MenuCalendar.shared.button, Cup.shared.button, AppDelegate.shared.menuButton].compactMap { $0 }.count }
+        func items() -> Int { [BatteryIcon.shared.button, MenuCalendar.shared.button, Cup.shared.button, AppDelegate.shared.menuButton].compactMap { $0 }.count }
         func shot(_ n: String) { let t = Process(); t.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture"); t.arguments = ["-x", "-R\(Int(NSScreen.main!.frame.width) - 900),0,900,420", dir + "/\(n).png"]; try? t.run(); t.waitUntilExit() }
         let bag = Store.shared.changed.sink { Engine.apply($0, Store.shared.p) }
-        var p = Prefs(); p.snapOn = false; p.mouseOn = false; p.barOn = false; p.mcOn = false; p.quitOn = false; p.netOn = false; p.menuIcon = false; p.blackBar = true; p.blackRound = true; p.calendarOn = true; p.awakeIcon = true
-        let was = NSWorkspace.shared.desktopImageURL(for: NSScreen.main!); Store.shared.p = p; wait(1.5)
+        var p = Prefs(); p.snapOn = false; p.mouseOn = false; p.barOn = false; p.mcOn = false; p.quitOn = false; p.netOn = false; p.menuIcon = false; p.blackBar = true; p.blackRound = true; p.calendarOn = true; p.awakeIcon = false; p.batteryIcon = true
+        let was = NSWorkspace.shared.desktopImageURL(for: NSScreen.main!); Store.shared.p = p; BatteryIcon.shared.update(); wait(1.5) // it is on from the start, so nothing has changed
         let s = NSScreen.main!, r = strip(); ok(r?.minY == 0 && r?.width == s.frame.width && r?.height == BlackBar.height(s) + 12, "a black strip lies behind the menu bar: \(r.map { "\($0)" } ?? "none")")
-        ok(items() == 2, "calendar and cup are in the menu bar (\(items()))"); ok(!BlackBar.shared.darkText, "the menu text is white"); ok(NSWorkspace.shared.desktopImageURL(for: s) == was, "the wallpaper was not touched")
-        Cup.shared.press(); wait(0.3); ok(Awake.shared.now.on, "a click on the cup keeps the Mac awake")
+        let b = Charge.hasBattery ? 1 : 0; ok(items() == 1 + b && Cup.shared.button == nil, "calendar and battery are in the menu bar, no cup while it may sleep (\(items()))"); ok(!BlackBar.shared.darkText, "the menu text is white"); ok(NSWorkspace.shared.desktopImageURL(for: s) == was, "the wallpaper was not touched")
+        Awake.shared.start(0); wait(0.8); ok(Cup.shared.button?.window != nil, "kept awake: the cup appears by itself"); if b == 1 { ok(BatteryIcon.shared.info?.percent == Charge.Info.read()?.percent && BatteryIcon.shared.button?.image != nil, "the battery shows \(BatteryIcon.shared.info?.percent ?? -1)%") }
         let m0 = memory(); MenuCalendar.shared.press(); wait(1); ok(NSApp.windows.contains { $0.className.contains("Popover") && $0.isVisible }, "a click on the calendar shows the month"); shot("bar-live"); MenuCalendar.shared.press(); wait(1.2)
         ok(!NSApp.windows.contains { $0.className.contains("Popover") && $0.isVisible }, "and another hides it"); print(String(format: "         memory %.1f, then %.1f MB", m0, memory()))
-        Cup.shared.press(); ok(!Awake.shared.now.on, "and lets it sleep"); Store.shared.p.blackBar = false; Store.shared.p.calendarOn = false; Store.shared.p.awakeIcon = false; wait(0.8); ok(strip() == nil && items() == 0 && BlackBar.shared.covered == 0, "everything goes when switched off"); _ = bag
+        Cup.shared.press(); wait(0.5); ok(!Awake.shared.now.on && Cup.shared.button == nil, "a click on the cup lets it sleep, and the cup goes"); Store.shared.p.awakeIcon = true; ok(Cup.shared.button != nil, "or always there, if wanted"); Store.shared.p.batteryIcon = false; Store.shared.p.blackBar = false; Store.shared.p.calendarOn = false; Store.shared.p.awakeIcon = false; wait(0.8); ok(strip() == nil && items() == 0 && BlackBar.shared.covered == 0, "everything goes when switched off"); _ = bag
     }
     static func sideCheck() {
         guard AX.trusted else { print("needs Accessibility"); exit(2) }
@@ -378,7 +388,7 @@ enum LiveChecks {
         func wake() -> Int { var i = task_power_info_data_t(), n = mach_msg_type_number_t(MemoryLayout<task_power_info_data_t>.size / 4); _ = withUnsafeMutablePointer(to: &i) { p in p.withMemoryRebound(to: integer_t.self, capacity: Int(n)) { task_info(mach_task_self_, task_flavor_t(TASK_POWER_INFO), $0, &n) } }; return Int(i.task_interrupt_wakeups) }
         let bag = Store.shared.changed.sink { Engine.apply($0, Store.shared.p) }; var p = Prefs(); p.menuIcon = false; p.snapOn = false; p.mouseOn = false; p.barOn = false; p.mcOn = false; p.quitOn = false; p.netOn = false
         func rate(_ s: String) -> Double { wait(4); let w = wake(), c = clock(); wait(20); let r = Double(wake() - w) / 20; print(String(format: "    %@: %.2f wake-ups a second, %.3f%% processor, %.1f MB", s, r, Double(clock() - c) / Double(CLOCKS_PER_SEC) / 20 * 100, memory())); return r }
-        Store.shared.p = p; let off = rate("new features off"); p.blackBar = true; p.calendarOn = true; p.awakeIcon = true; Store.shared.p = p; p.askKnown = Newcomer.present(); p.askOn = true; p.logOn = true; Journal.file = URL(fileURLWithPath: NSTemporaryDirectory() + "deskhand-still.log"); Store.shared.p = p; Awake.shared.start(60); let on = rate("new features on")
+        p.batteryIcon = false; p.batteryUse = false; Store.shared.p = p; let off = rate("new features off"); p.batteryIcon = true; p.batteryUse = true; p.blackBar = true; p.calendarOn = true; p.awakeIcon = true; Store.shared.p = p; p.askKnown = Newcomer.present(); p.askOn = true; p.logOn = true; Journal.file = URL(fileURLWithPath: NSTemporaryDirectory() + "deskhand-still.log"); Store.shared.p = p; Awake.shared.start(60); let on = rate("new features on")
         ok(on < off + 0.5 + Double(Journal.shared.looks) / 20 * 4, "they cost nothing while nothing connects"); Awake.shared.stop(); Firewall.shared.stop(); print("    lists of connections read in that time:", Journal.shared.looks); try? FileManager.default.removeItem(at: Journal.file); _ = bag
     }
     static func quietCheck(_ app: String) {

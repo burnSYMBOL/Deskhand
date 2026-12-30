@@ -92,7 +92,7 @@ enum Engine {
     static func apply() {
         if AX.trusted { Taps.shared.start() }
         HotKeys.shared.update(); TextBar.shared.update(); MissionControl.shared.update(); QuitOnClose.shared.update(); Passes.shared.update(); Firewall.shared.update(); SeamDrag.shared.changed(); Pointer.shared.update()
-        MenuCalendar.shared.update(); BatteryIcon.shared.update(); Cup.shared.update(); Charge.update(); Journal.shared.set(Store.shared.p.logOn); DispatchQueue.main.async { BlackBar.shared.update() } // after the icons are there
+        MenuCalendar.shared.update(); BatteryIcon.shared.update(); BatteryUse.shared.update(); Cup.shared.update(); Charge.update(); Journal.shared.set(Store.shared.p.logOn); DispatchQueue.main.async { BlackBar.shared.update() } // after the icons are there
     }
     static func apply(_ old: Prefs, _ new: Prefs) {
         if old.snapOn != new.snapOn || old.hotkeysOn != new.hotkeysOn || old.keys != new.keys || old.lead != new.lead || old.snapSkips != new.snapSkips { HotKeys.shared.update() }
@@ -110,6 +110,7 @@ enum Engine {
         if old.blackBar != new.blackBar || old.blackRound != new.blackRound || old.blackNotchOnly != new.blackNotchOnly { BlackBar.shared.update() }
         if old.calendarOn != new.calendarOn || old.calendarText != new.calendarText { MenuCalendar.shared.update(); BlackBar.shared.attach() }
         if old.batteryIcon != new.batteryIcon { BatteryIcon.shared.update(); BlackBar.shared.attach() }
+        if old.batteryUse != new.batteryUse { BatteryUse.shared.update() }
         if old.awakeIcon != new.awakeIcon { Cup.shared.update() }
         if old.awakeScreen != new.awakeScreen { Awake.shared.again() }
         if old.limitOn != new.limitOn || old.limit != new.limit { Charge.update() }
@@ -161,7 +162,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         Store.defaults.set(Array(known), forKey: "unityAdded")
     }
 
-    func applicationWillTerminate(_ n: Notification) { if Role.window { return }; Side.shared.close(); Awake.shared.stop(); BlackBar.shared.restore(); Pointer.shared.restore(); Firewall.shared.stop(); Journal.shared.finish() }
+    func applicationWillTerminate(_ n: Notification) { if Role.window { return }; Side.shared.close(); Awake.shared.stop(); BlackBar.shared.restore(); Pointer.shared.restore(); Firewall.shared.stop(); Journal.shared.finish(); BatteryUse.shared.finish() }
 
     func applicationShouldHandleReopen(_ s: NSApplication, hasVisibleWindows: Bool) -> Bool { Role.window ? front(nil) : showWindow(); return false }
 
@@ -200,7 +201,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     var menuButton: NSStatusBarButton? { item?.button }
     func updateMenu() {
         guard Store.shared.p.menuIcon else { if let item { NSStatusBar.system.removeStatusItem(item) }; item = nil; return }
-        if let item { item.button?.image = Self.glyph(awake: Awake.shared.now.on); return }
+        if item != nil { return }
         let i = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         i.button?.image = Self.glyph()
         i.button?.toolTip = "Deskhand"
@@ -208,12 +209,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         item = i
     }
     /// Two windows side by side, the right one raised.
-    static func glyph(awake: Bool = false) -> NSImage {
+    static func glyph() -> NSImage {
         let i = NSImage(size: NSSize(width: 18, height: 18), flipped: false) { _ in
             NSColor.black.set()
             let a = NSBezierPath(roundedRect: NSRect(x: 1.75, y: 3.75, width: 6.5, height: 10.5), xRadius: 1.8, yRadius: 1.8); a.lineWidth = 1.5; a.stroke()
             NSBezierPath(roundedRect: NSRect(x: 10, y: 3, width: 7, height: 12), xRadius: 2.2, yRadius: 2.2).fill()
-            if awake { NSGraphicsContext.current?.compositingOperation = .clear; NSBezierPath(ovalIn: NSRect(x: 9.5, y: -0.5, width: 9, height: 9)).fill(); NSGraphicsContext.current?.compositingOperation = .sourceOver; NSBezierPath(ovalIn: NSRect(x: 11, y: 1, width: 6, height: 6)).fill() } // a dot while the Mac is kept awake
             return true
         }
         i.isTemplate = true

@@ -138,6 +138,7 @@ struct BatteryPage: View {
                         Rule(); Row(title: "Helper for limits below 80%", note: way == .helper ? "In use" : "Set up, but not needed now") { Button("Remove…") { if store.p.limit < 80 { store.p.limit = 80 }; trouble = Charge.remove(); helper = Charge.hasHelper } }
                     }
                 }
+                BatteryUseCard()
                 Card { Switch("Battery in the menu bar", "With the percentage. Click it for the time left and the limit", $store.p.batteryIcon) }
                 HStack(spacing: 12) {
                     fact("Health", i.health > 0 ? "\(i.health)%" : "–"); fact("Charge cycles", "\(i.cycles)"); fact("Temperature", i.heat > 0 ? String(format: "%.0f °C", i.heat) : "–"); fact(i.watts < 0 ? "Using" : "Charging with", String(format: "%.1f W", abs(i.watts)))

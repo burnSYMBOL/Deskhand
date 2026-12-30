@@ -36,3 +36,6 @@ bool dh_limit_once(void); // full this one time
 int dh_charge_switch(void); // whether the chip has a switch for limits under 80: 0, 1 or 2
 int dh_power(int limit, int once); // tells the helper. 1 done, 0 refused, -1 no helper
 bool dh_should_hold(bool holding, int percent, int limit, bool justPluggedIn); // the rule the helper follows (Hold.h)
+
+/// The energy a program of this user has used since it started, in nanojoules, as macOS counts it. False for programs of the system.
+bool dh_energy(int pid, uint64_t *used, uint64_t *started);

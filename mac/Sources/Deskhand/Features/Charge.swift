@@ -57,7 +57,7 @@ enum Charge {
         enum Sign { case none, charging, plugged }
         var sign: Sign { charging ? .charging : plugged ? .plugged : .none }
         func words(limit: Int) -> String { charging ? "Charging" : !plugged ? "On battery" : percent >= 100 ? "Full" : limit < 100 && percent >= limit - 5 ? "Plugged in, held at the limit" : "Plugged in, not charging" }
-        var percent = 0, plugged = false, charging = false, cycles = 0, health = 0, heat = 0.0, watts = 0.0
+        var percent = 0, plugged = false, charging = false, cycles = 0, health = 0, heat = 0.0, watts = 0.0, full = 0.0 // full: joules in a full battery
         static func read() -> Info? {
             let s = IOServiceGetMatchingService(0, IOServiceMatching("AppleSmartBattery")); guard s != 0 else { return nil }; defer { IOObjectRelease(s) }
             func v(_ k: String) -> Any? { IORegistryEntryCreateCFProperty(s, k as CFString, nil, 0)?.takeRetainedValue() }
@@ -65,7 +65,7 @@ enum Charge {
             guard v("BatteryInstalled") as? Bool != false, let c = v("CurrentCapacity") as? Int else { return nil }
             let design = n("DesignCapacity"), full = n("NominalChargeCapacity") > 0 ? n("NominalChargeCapacity") : n("AppleRawMaxCapacity")
             return Info(percent: c, plugged: v("ExternalConnected") as? Bool ?? false, charging: v("IsCharging") as? Bool ?? false, cycles: n("CycleCount"),
-                        health: design > 0 ? min(100, Int((Double(full) / Double(design) * 100).rounded())) : 0, heat: Double(n("Temperature")) / 100, watts: Double(Int64(truncatingIfNeeded: (v("InstantAmperage") as? NSNumber)?.int64Value ?? 0)) * Double(n("Voltage")) / 1e6)
+                        health: design > 0 ? min(100, Int((Double(full) / Double(design) * 100).rounded())) : 0, heat: Double(n("Temperature")) / 100, watts: Double(Int64(truncatingIfNeeded: (v("InstantAmperage") as? NSNumber)?.int64Value ?? 0)) * Double(n("Voltage")) / 1e6, full: Double(full) / 1000 * 11.55 * 3600) // three cells of 3.85 volts
         }
     }
 }

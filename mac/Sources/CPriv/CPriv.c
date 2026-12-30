@@ -121,3 +121,11 @@ int dh_power(int limit, int once) {
 }
 #include "Hold.h"
 bool dh_should_hold(bool h, int p, int l, bool j) { return dh_hold(h, p, l, j); }
+
+#include <sys/resource.h>
+#include <libproc.h>
+bool dh_energy(int pid, uint64_t *used, uint64_t *started) {
+    struct rusage_info_v6 r = {0};
+    if (proc_pid_rusage(pid, RUSAGE_INFO_V6, (rusage_info_t *)&r)) return false;
+    *used = r.ri_energy_nj; *started = r.ri_proc_start_abstime; return true;
+}
