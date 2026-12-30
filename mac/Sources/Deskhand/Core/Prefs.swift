@@ -119,10 +119,14 @@ struct Prefs: Codable, Equatable {
     var calendarOn = false
     var calendarText = false // "Mon Dec 28" instead of the little page
     var calendarWeeks = false
+    // Layouts
+    var layouts: [Layout] = []
+    var layoutsOpen = true // open apps that are closed
     // Keep awake. Whether it is on is not a setting: it is off whenever Deskhand starts.
     var awakeMinutes = 0 // 0 is until it is turned off
     var awakeScreen = true
     var awakeIcon = false // the cup also while the Mac may sleep; while it is kept awake the cup is always there
+    var awakeApps: [AppRef] = [] // awake while one of these is open
     // Battery
     var batteryIcon = true // in the menu bar, with the percentage; only on Macs with a battery
     var batteryUse = false // keep track of which apps use it, on this Mac only

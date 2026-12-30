@@ -10,12 +10,12 @@ enum Role {
 /// What the main program tells the window.
 struct Facts: Codable, Equatable {
     struct Quit: Codable, Equatable { var name: String, at: Date }
-    var trusted = false, taken: [Spot] = [], mice: [String] = [], recent: [Quit] = []
+    var trusted = false, taken: [String] = [], mice: [String] = [], recent: [Quit] = []
     var stops: [String: Int] = [:], lastStop: [String: Date] = [:], used: [String: Int] = [:]
-    var awake = Awake.State(), limitTrouble: String?
+    var awake = Awake.State(), limitTrouble: String?, layoutNote: String?
 }
 enum ToWindow: Codable { case prefs(Prefs), facts(Facts), show(String?), stopped(pid_t, String, String, Int) }
-enum ToMain: Codable { case prefs(Prefs), paused(Bool), watching(Bool), trust, quit, awake(Int?), fullOnce, limitAgain, clearLog, clearUse }
+enum ToMain: Codable { case prefs(Prefs), paused(Bool), watching(Bool), trust, quit, awake(Int?), fullOnce, limitAgain, clearLog, clearUse, layout(String), layoutSave(String?), restart }
 
 /// Lines of JSON over a pipe.
 final class Wire<In: Decodable, Out: Encodable> {
@@ -79,6 +79,9 @@ final class Side {
         case .limitAgain: Charge.update()
         case .clearLog: Journal.shared.clear()
         case .clearUse: BatteryUse.shared.clear()
+        case .layout(let id): Layouts.shared.put(id)
+        case .layoutSave(let id): Layouts.shared.save(over: id)
+        case .restart: Updater.startAgain(); quitHere()
         }
     }
     /// The settings changed here, for example from the menu.
@@ -89,7 +92,7 @@ final class Side {
         telling = true
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { [self] in
             telling = false
-            var f = Facts(trusted: AX.trusted, taken: HotKeys.shared.taken, mice: Pointer.shared.mice, recent: QuitOnClose.shared.recent.map { .init(name: $0.name, at: $0.at) }, used: Passes.shared.used, awake: Awake.shared.now, limitTrouble: Charge.trouble)
+            var f = Facts(trusted: AX.trusted, taken: HotKeys.shared.taken, mice: Pointer.shared.mice, recent: QuitOnClose.shared.recent.map { .init(name: $0.name, at: $0.at) }, used: Passes.shared.used, awake: Awake.shared.now, limitTrouble: Charge.trouble, layoutNote: Layouts.shared.note)
             if watching { f.stops = Firewall.shared.stops; f.lastStop = Firewall.shared.lastStop }
             if f != told { told = f; wire?.send(.facts(f)) }
         }

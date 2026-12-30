@@ -279,6 +279,8 @@ struct WindowsPage: View {
                     Text("\(Int(store.p.gap)) pt").font(.system(size: 12)).monospacedDigit().foregroundStyle(.secondary).frame(width: 38, alignment: .trailing)
                 }
             }
+            SectionTitle("Saved layouts")
+            LayoutsCard()
             KeysCard(over: $over)
             SectionTitle("Never use it in")
             AppList(apps: $store.p.snapSkips, empty: "It works in every app. Add one to turn off swipes, edges, shared lines and shortcuts there.")
@@ -418,6 +420,7 @@ struct GeneralPage: View {
                 Rule()
                 Switch("Show in the menu bar", store.p.menuIcon ? nil : "Open Deskhand again from Applications to see this window", $store.p.menuIcon)
             }
+            UpdateCard()
             Card { Row(title: "Accent color", note: "Also the button you point at in the text bar") { AccentPicker() } }
             Card {
                 Switch("Keep blocking apps when Deskhand is closed", Guard.settled ? "Also after a restart. macOS lists it under Login Items as Deskhand" : "Move Deskhand to your Applications folder first", $store.p.netStays)

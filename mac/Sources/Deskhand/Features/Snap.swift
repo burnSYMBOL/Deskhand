@@ -154,6 +154,16 @@ final class Snapper {
         return got
     }
 
+    /// Puts a window exactly there, for a saved layout. "Put back" still knows where it was.
+    func fit(_ w: AX, _ r: CGRect) {
+        guard let old = w.frame, !close(old, r) else { return }
+        let id = w.windowID
+        if placed[id].map({ !close($0, old) }) ?? true { before[id] = old }
+        var got = put(w, r, edges: nil)
+        if !close(got, r) { got = put(w, r, edges: nil) } // on its way to another screen, macOS may have kept it small enough for the first one
+        placed[id] = got
+    }
+
     /// The line beside a snapped window was dragged: it still counts as snapped, so "Put back" keeps working.
     func sized(_ id: CGWindowID, _ f: CGRect) { if placed[id] != nil { placed[id] = f } }
 

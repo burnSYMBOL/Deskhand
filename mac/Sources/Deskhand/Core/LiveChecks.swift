@@ -49,6 +49,8 @@ enum LiveChecks {
         if what == "ask" { askCheck(a[3], a[4]); exit(bad == 0 ? 0 : 1) }
         if what == "side" { sideCheck(); exit(bad == 0 ? 0 : 1) }
         if what == "pass" { passCheck(a[3], a[4], a.count > 5 ? a[5] : "links"); exit(bad == 0 ? 0 : 1) }
+        if what == "layout" { layoutCheck(a[3], a[4]); exit(bad == 0 ? 0 : 1) }
+        if what == "update" { updateCheck(a[3], a[4]); exit(bad == 0 ? 0 : 1) }
         if what == "own" { ownCheck(); exit(bad == 0 ? 0 : 1) }
         guard AX.trusted, a.count >= 5 else { print("needs Accessibility and a test app"); exit(2) }
         log = a[4]
@@ -141,19 +143,60 @@ enum LiveChecks {
     static func held() -> Bool { !CGEventSource.flagsState(.combinedSessionState).isDisjoint(with: [.maskCommand, .maskControl, .maskAlternate, .maskShift]) }
     static func keysCheck() {
         guard AX.trusted else { print("needs Accessibility"); exit(2) }
-        _ = NSApplication.shared; let k = HotKeys.shared, all = 0x1B00, c = Combo(code: 0x50, mods: all); var got: [Spot] = []; k.heard = { got.append($0) }
+        _ = NSApplication.shared; let k = HotKeys.shared, all = 0x1B00, c = Combo(code: 0x50, mods: all); var got: [String] = []; k.heard = { got.append($0) }
         // Shortcuts arrive as events, so the app's event loop has to run, not just the clock.
         NSApp.finishLaunching()
         func wait(_ t: Double) { let end = Date(timeIntervalSinceNow: t); while Date() < end { if let e = NSApp.nextEvent(matching: .any, until: min(end, Date(timeIntervalSinceNow: 0.05)), inMode: .default, dequeue: true) { NSApp.sendEvent(e) } } }
         func press() { got = []; for down in [true, false] { let e = CGEvent(keyboardEventSource: CGEventSource(stateID: .privateState), virtualKey: 0x50, keyDown: down); e?.flags = down ? [.maskControl, .maskAlternate, .maskShift, .maskCommand, .maskSecondaryFn] : []; e?.post(tap: .cghidEventTap); wait(0.05) }; wait(0.4) }
         var p = Prefs(); p.hotkeysOn = true; p.keys = Dictionary(uniqueKeysWithValues: Spot.allCases.map { ($0.rawValue, Combo.cleared) }); p.keys["left"] = c
-        Store.shared.p = p; k.update(); wait(0.3); press(); ok(got == [.left], "the new keys do their action: \(got)")
-        p.keys["left"] = .cleared; p.keys["center"] = c; Store.shared.p = p; k.update(); press(); ok(got == [.center], "moving the keys to another action works at once: \(got)")
-        k.paused = true; press(); ok(got.isEmpty, "quiet while new keys are being chosen"); k.paused = false; press(); ok(got == [.center], "and back afterwards")
+        Store.shared.p = p; k.update(); wait(0.3); press(); ok(got == ["left"], "the new keys do their action: \(got)")
+        p.keys["left"] = .cleared; p.keys["center"] = c; Store.shared.p = p; k.update(); press(); ok(got == ["center"], "moving the keys to another action works at once: \(got)")
+        k.paused = true; press(); ok(got.isEmpty, "quiet while new keys are being chosen"); k.paused = false; press(); ok(got == ["center"], "and back afterwards")
         guard let f = NSWorkspace.shared.frontmostApplication, let u = f.bundleURL else { ok(false, "an app is in front"); return }
         p.snapSkips = [AppRef(name: "front", path: u.path, bundleID: f.bundleIdentifier ?? "")]; Store.shared.p = p; k.update(); press(); ok(got.isEmpty && k.away, "an app on the list keeps its keys")
-        p.snapSkips = []; Store.shared.p = p; k.update(); press(); ok(got == [.center], "taking it off the list brings them back")
-        p.keys["center"] = .cleared; Store.shared.p = p; k.update(); press(); ok(got.isEmpty, "cleared keys do nothing"); ok(!held(), "no key is left held")
+        p.snapSkips = []; Store.shared.p = p; k.update(); press(); ok(got == ["center"], "taking it off the list brings them back")
+        p.keys["center"] = .cleared; Store.shared.p = p; k.update(); press(); ok(got.isEmpty, "cleared keys do nothing")
+        let l = Layout(name: "L", places: []); p.layouts = [l]; p.keys[l.key] = c; Store.shared.p = p; k.update(); press(); ok(got == [l.key], "a layout has keys of its own: \(got)"); ok(!held(), "no key is left held")
+    }
+    /// Saves where the test app's windows are, moves, minimizes and closes them, and puts them back. Other apps' windows and the cursor are left alone.
+    static func layoutCheck(_ app: String, _ to: String) {
+        guard AX.trusted else { print("needs Accessibility"); exit(2) }
+        log = to; FileManager.default.createFile(atPath: log, contents: nil); var p = Prefs(); p.menuIcon = false; Store.shared.p = p
+        let c = NSWorkspace.OpenConfiguration(); c.arguments = [log]; c.activates = false; var t: NSRunningApplication?
+        NSWorkspace.shared.openApplication(at: URL(fileURLWithPath: app), configuration: c) { x, _ in DispatchQueue.main.async { t = x } }
+        for _ in 0..<80 where said("ready") == 0 || t == nil { wait(0.1) }
+        guard let first = t else { ok(false, "the test app opens"); return }; pid = first.processIdentifier; wait(1)
+        func put(_ l: [Layout.Place]) { var over = false; Layouts.shared.put(l) { over = true }; for _ in 0..<250 where !over { wait(0.1) }; wait(0.3) }
+        func same(_ a: [Layout.Place], _ b: [Layout.Place]) -> Bool { a.count == b.count && a.allSatisfy { x in b.contains { y in y.title == x.title && y.screen == x.screen && [x.part.minX - y.part.minX, x.part.minY - y.part.minY, x.part.width - y.part.width, x.part.height - y.part.height].allSatisfy { abs($0) < 0.004 } } } }
+        let s = NSScreen.main!.usable, all = windows(); print("layout"); ok(all.count >= 2, "\(all.count) test windows")
+        for (i, w) in all.enumerated() { Snapper.shared.queue.sync { Snapper.shared.fit(w, CGRect(x: s.minX + 60 + CGFloat(i) * 420, y: s.minY + 50, width: 400, height: 380)) } }; wait(0.4)
+        let l = Layouts.shared.look(only: pid); ok(l.count == all.count && Set(l.map(\.title)).count == l.count && !l[0].screen.isEmpty, "all of them are saved, with their titles")
+        for w in all { Snapper.shared.queue.sync { Snapper.shared.fit(w, CGRect(x: s.maxX - 520, y: s.maxY - 420, width: 500, height: 400)) } }; wait(0.4); ok(!same(l, Layouts.shared.look(only: pid)), "moved away"); put(l)
+        var now = Layouts.shared.look(only: pid); ok(same(l, now), "and all back in their places"); ok(now.first?.title == l.first?.title, "the one on top is on top again")
+        all[0].set("AXMinimized", kCFBooleanTrue); wait(1); first.hide(); wait(0.5); put(l); now = Layouts.shared.look(only: pid); ok(same(l, now), "also from the Dock, and when the app was hidden")
+        kill(pid, SIGTERM); for _ in 0..<50 where !first.isTerminated { wait(0.1) }; ok(first.isTerminated, "the app is closed")
+        p.layoutsOpen = false; Store.shared.p = p; put(l); ok(NSRunningApplication.runningApplications(withBundleIdentifier: "com.deskhand.check").isEmpty, "stays closed when the user doesn't want apps opened")
+        p.layoutsOpen = true; Store.shared.p = p; let t0 = Date(); put(l); let again = NSRunningApplication.runningApplications(withBundleIdentifier: "com.deskhand.check").first
+        if let again { now = Layouts.shared.look(only: again.processIdentifier); ok(same(l, now), "a closed app is opened and its windows placed, after \(String(format: "%.1f", Date().timeIntervalSince(t0))) s"); kill(again.processIdentifier, SIGTERM) } else { ok(false, "opens the app") }
+        p.awakeApps = [AppRef(url: URL(fileURLWithPath: app))]; Store.shared.p = p; wait(1); let watcher = NSWorkspace.shared.observe(\.runningApplications) { _, _ in DispatchQueue.main.async { Awake.shared.apps() } }; Awake.shared.apps(); ok(!Awake.shared.now.any, "may sleep while the app is closed")
+        t = nil; NSWorkspace.shared.openApplication(at: URL(fileURLWithPath: app), configuration: c) { x, _ in DispatchQueue.main.async { t = x } }; for _ in 0..<60 where !Awake.shared.now.any { wait(0.1) }; ok(Awake.shared.now.why == "While Check is open", "stays awake as soon as it opens: \(Awake.shared.now.why)")
+        wait(1); if let t { kill(t.processIdentifier, SIGTERM) }; for _ in 0..<60 where Awake.shared.now.any { wait(0.1) }; ok(!Awake.shared.now.any, "and may sleep once it was quit"); watcher.invalidate()
+    }
+    /// Swaps a copy of the app for the one in a download, as an update does. First looks at what GitHub has.
+    static func updateCheck(_ dmg: String, _ copy: String) {
+        print("update"); let up = Updater.shared, d = URL(fileURLWithPath: dmg), app = URL(fileURLWithPath: copy), v = app.appendingPathComponent("Contents/Info.plist")
+        func version() -> String { NSDictionary(contentsOf: v)?["CFBundleShortVersionString"] as? String ?? "" }
+        up.look(); for _ in 0..<250 where up.busy { wait(0.1) }; switch up.step { case .newest, .found: ok(true, "GitHub answers: \(up.step)"); default: ok(false, "GitHub answers: \(up.step)") }
+        guard let sha = Updater.print(of: d), let size = try? d.resourceValues(forKeys: [.fileSizeKey]).fileSize else { ok(false, "the download is there"); return }
+        var r = Release(version: String(d.lastPathComponent.split(separator: "-")[1]), page: d, file: d, size: size, sha: sha), rule: SecRequirement?, me: SecStaticCode?; let was = version()
+        SecStaticCodeCreateWithPath(app as CFURL, [], &me); SecCodeCopyDesignatedRequirement(me!, [], &rule)
+        func tries(_ r: Release, _ q: SecRequirement?) -> String { do { try Updater.install(d, r, over: app, rule: q); return "" } catch { return (error as? Updater.Trouble)?.text ?? "\(error)" } }
+        r.sha = String(repeating: "0", count: 64); ok(tries(r, rule).contains("damaged") && version() == was, "a damaged download is refused"); r.sha = sha
+        var other: SecRequirement?; SecRequirementCreateWithString("identifier \"com.deskhand.Deskhand\" and anchor apple" as CFString, [], &other); ok(tries(r, other).contains("signed") && version() == was, "one signed by somebody else is refused")
+        let real = r.version; r.version = "99.0"; ok(tries(r, rule).contains("another version") && version() == was, "one with another version inside is refused"); r.version = real
+        ok(tries(r, nil).contains("can't update") && version() == was, "a copy without a signature of its own doesn't try")
+        let e = tries(r, rule); ok(e.isEmpty && version() == real && Updater.genuine(app, rule!), "\(was) became \(version()) \(e)")
+        if let u = URL(string: "https://github.com/burnSYMBOL/Deskhand/releases/download/v1.8.2/Deskhand-1.8.2-mac-apple-silicon.dmg") { up.get(Release(version: "1.8.2", page: u, file: u, size: 1, sha: sha)); wait(1); ok({ if case .failed = up.step { return true }; return false }(), "the check program itself never updates") }
     }
     /// A blocked test app gets a pass; it makes a new connection every half second.
     /// An app nobody has answered for, trying hard to get online; then a loose program started by macOS itself, as something nasty would be. With the log on.

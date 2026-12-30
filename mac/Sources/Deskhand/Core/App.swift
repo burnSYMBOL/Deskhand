@@ -48,7 +48,7 @@ final class Live: ObservableObject {
     }
     func listen() {
         // Programs starting and ending, also ones without a Dock icon, which the usual notification leaves out.
-        let apps = Role.window ? Watcher { Live.shared.refresh() } : Watcher { Live.shared.refresh(); MissionControl.shared.checkDock(); SeamDrag.shared.changed(); Passes.shared.apps() }
+        let apps = Role.window ? Watcher { Live.shared.refresh() } : Watcher { Live.shared.refresh(); MissionControl.shared.checkDock(); SeamDrag.shared.changed(); Passes.shared.apps(); Awake.shared.apps() }
         NSWorkspace.shared.addObserver(apps, forKeyPath: "runningApplications", options: [], context: nil); tokens.append(apps)
         let edges = Watcher { Live.shared.refresh(); if !Role.window { EdgeDrag.shared.recheck() } }
         for k in AppleTiling.keys { tiling?.addObserver(edges, forKeyPath: k, options: [], context: nil) }; tokens.append(edges)
@@ -92,10 +92,10 @@ enum Engine {
     static func apply() {
         if AX.trusted { Taps.shared.start() }
         HotKeys.shared.update(); TextBar.shared.update(); MissionControl.shared.update(); QuitOnClose.shared.update(); Passes.shared.update(); Firewall.shared.update(); SeamDrag.shared.changed(); Pointer.shared.update()
-        MenuCalendar.shared.update(); BatteryIcon.shared.update(); BatteryUse.shared.update(); Cup.shared.update(); Charge.update(); Journal.shared.set(Store.shared.p.logOn); DispatchQueue.main.async { BlackBar.shared.update() } // after the icons are there
+        MenuCalendar.shared.update(); BatteryIcon.shared.update(); BatteryUse.shared.update(); Cup.shared.update(); Awake.shared.apps(); Charge.update(); Journal.shared.set(Store.shared.p.logOn); DispatchQueue.main.async { BlackBar.shared.update() } // after the icons are there
     }
     static func apply(_ old: Prefs, _ new: Prefs) {
-        if old.snapOn != new.snapOn || old.hotkeysOn != new.hotkeysOn || old.keys != new.keys || old.lead != new.lead || old.snapSkips != new.snapSkips { HotKeys.shared.update() }
+        if old.snapOn != new.snapOn || old.hotkeysOn != new.hotkeysOn || old.keys != new.keys || old.layouts.map(\.id) != new.layouts.map(\.id) || old.lead != new.lead || old.snapSkips != new.snapSkips { HotKeys.shared.update() }
         if old.pointerSpeed != new.pointerSpeed || old.mouseOn != new.mouseOn { Pointer.shared.update() }
         if !new.mouseOn || !new.smoothOn { Smooth.shared.stop() }
         if !new.snapOn || !new.seamOn { SeamDrag.shared.stop() }
@@ -112,6 +112,7 @@ enum Engine {
         if old.batteryIcon != new.batteryIcon { BatteryIcon.shared.update(); BlackBar.shared.attach() }
         if old.batteryUse != new.batteryUse { BatteryUse.shared.update() }
         if old.awakeIcon != new.awakeIcon { Cup.shared.update() }
+        if old.awakeApps != new.awakeApps { Awake.shared.apps() }
         if old.awakeScreen != new.awakeScreen { Awake.shared.again() }
         if old.limitOn != new.limitOn || old.limit != new.limit { Charge.update() }
         if old.menuIcon != new.menuIcon { AppDelegate.shared.updateMenu(); BlackBar.shared.attach() }
@@ -151,7 +152,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         Live.shared.listen()
         makeMainMenu()
         let atLogin = NSAppleEventManager.shared().currentAppleEvent?.paramDescriptor(forKeyword: keyAEPropData)?.enumCodeValue == keyAELaunchedAsLogInItem
-        if !Store.shared.p.welcomed || !atLogin, !CommandLine.arguments.contains("--quiet") { showWindow() }
+        if !Store.shared.p.welcomed || !atLogin, !CommandLine.arguments.contains("--quiet") { showWindow(CommandLine.arguments.contains("--updated") ? .general : nil) }
     }
 
     /// Unity Hub and the Unity editors go on the "never quit" list by themselves, including ones installed later.
@@ -235,10 +236,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             add(s.label, #selector(snap(_:)), tag: s.rawValue, to: more)
         }
         let mi = NSMenuItem(title: "More places", action: nil, keyEquivalent: ""); mi.submenu = more; m.addItem(mi)
+        let lm = NSMenu(); Layouts.shared.fill(lm); let li = NSMenuItem(title: "Layouts", action: nil, keyEquivalent: ""); li.submenu = lm; m.addItem(li)
         m.addItem(.separator())
         for f in Page.features { add(f.title, #selector(toggle(_:)), on: Store.shared.p[keyPath: f.key!], tag: f.rawValue) }
         m.addItem(.separator())
-        let am = NSMenu(); Awake.shared.fill(am); let ai = NSMenuItem(title: "Keep awake", action: nil, keyEquivalent: ""); ai.submenu = am; ai.state = Awake.shared.now.on ? .on : .off; m.addItem(ai); m.addItem(.separator())
+        let am = NSMenu(); Awake.shared.fill(am); let ai = NSMenuItem(title: "Keep awake", action: nil, keyEquivalent: ""); ai.submenu = am; ai.state = Awake.shared.now.any ? .on : .off; m.addItem(ai); m.addItem(.separator())
         add("Open Deskhand…", #selector(open(_:)))
         add("Quit Deskhand", #selector(quit))
     }

@@ -1,7 +1,7 @@
 // A throwaway app for the live checks. It writes what happens to it to the file named by its first argument.
 import AppKit
 import WebKit
-let log = FileHandle(forWritingAtPath: CommandLine.arguments[1])!
+let log = FileHandle(forWritingAtPath: CommandLine.arguments.count > 1 ? CommandLine.arguments[1] : "/dev/null")!
 func say(_ s: String) { log.seekToEndOfFile(); log.write((s + "\n").data(using: .utf8)!) }
 final class Text: NSTextView { override func scrollWheel(with e: NSEvent) { say("scroll \(e.scrollingDeltaY)"); super.scrollWheel(with: e) } }
 final class D: NSObject, NSApplicationDelegate, WKNavigationDelegate {

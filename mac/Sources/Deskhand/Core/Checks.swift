@@ -50,6 +50,28 @@ enum Checks {
         ok(Awake.label(90) == "1 hour 30 minutes" && Awake.label(0) == "Until I turn it off" && Awake.label(120) == "2 hours", "times in words")
         func held() -> Bool { let t = Process(), o = Pipe(); t.executableURL = URL(fileURLWithPath: "/usr/bin/pmset"); t.arguments = ["-g", "assertions"]; t.standardOutput = o; try? t.run(); let d = o.fileHandleForReading.readDataToEndOfFile(); return String(decoding: d, as: UTF8.self).split(separator: "\n").contains { $0.contains("pid \(getpid())(") && $0.contains("Deskhand keeps this Mac awake") } }
         ok(!Awake.shared.now.on && !held(), "sleeps as usual at first"); Awake.shared.start(1); ok(Awake.shared.now.on && held(), "macOS is asked to stay awake"); Awake.shared.start(0); ok(Awake.shared.now.until == nil && held(), "and without an end"); Awake.shared.stop(); ok(!Awake.shared.now.on && !held(), "and may sleep again")
+        do { // while apps are open
+            var open: [(id: String?, path: String?)] = []; let a = Awake.shared, was = Store.shared.p, real = a.open; a.open = { open }; defer { a.open = real; Store.shared.p = was; a.apps() }
+            Store.shared.p.awakeApps = [AppRef(name: "Blender", path: "/B.app", bundleID: "b"), AppRef(name: "Unity", path: "/U.app", bundleID: "u")]
+            a.apps(); ok(!a.now.any && !held(), "listed apps that are closed change nothing"); open = [("b", nil)]; a.apps(); ok(a.now.apps == ["Blender"] && a.now.why == "While Blender is open" && held(), "one of them open keeps it awake")
+            open.append((nil, "/U.app")); a.apps(); ok(a.now.why == "While Blender and Unity are open", a.now.why); a.start(5); ok(a.now.why.hasPrefix("Until ") && a.now.apps.count == 2, "a time of the user's own goes with it")
+            a.stop(); ok(!a.now.any && !held(), "turning it off counts for the open apps too"); a.apps(); ok(!a.now.any, "and lasts while they stay open"); open = [("b", nil)]; a.apps(); open.append(("u", nil)); a.apps(); ok(a.now.apps == ["Unity"], "until one is opened again")
+            open = []; a.apps(); ok(!a.now.any && !held(), "it may sleep once they are closed"); a.start(0); open = [("b", nil)]; a.apps(); open = []; a.apps(); ok(a.now.on && held(), "what the user turned on stays"); a.stop()
+        }
+        // Layouts
+        let lu = CGRect(x: 0, y: 25, width: 1728, height: 1050), lf = CGRect(x: 300, y: 80, width: 701, height: 503); ok(Layout.frame(Layout.part(of: lf, in: lu), in: lu) == lf, "a saved window comes back to the same point")
+        let l2 = CGRect(x: 1728, y: -200, width: 1280, height: 700), lh = Layout.frame(CGRect(x: 0.5, y: 0, width: 0.5, height: 1), in: l2); ok(lh == CGRect(x: 2368, y: -200, width: 640, height: 700), "a half is a half on another screen")
+        ok([CGRect(x: 40, y: 40, width: 1, height: 1), CGRect(x: -40, y: -9, width: 30, height: 30), CGRect(x: 0, y: 0, width: 0, height: 0)].allSatisfy { let f = Layout.frame($0, in: lu); return lu.intersection(f).width >= 30 && f.minY >= 25 && f.minY < 1050 }, "nothing ends up out of reach")
+        ok(Layout.match(["b", "a", "x"], ["a", "q", "b"]) == [2, 0, 1] && Layout.match([""], ["z"]) == [0] && Layout.match(["a", "b"], ["b"]) == [nil, 0] && Layout.match(["a"], []) == [nil], "windows find their place by title, then by order")
+        ok(Layout.match(["a", "a", ""], ["a", "a", "a", "c"]) == [0, 1, 2], "same titles don't share a window"); ok(Layout.freeName([Layout(name: "Layout 1", places: []), Layout(name: "Work", places: [])]) == "Layout 2", "new ones get a name")
+        var lp = Prefs(); let lay = Layout(name: "Work", places: [.init(app: AppRef(name: "A", path: "/A.app", bundleID: "a"), title: "t", part: CGRect(x: 0, y: 0, width: 0.5, height: 1), screen: "s")]); lp.layouts = [lay]; lp.keys[lay.key] = Combo(code: 0x31, mods: 0x1800)
+        ok(HotKeys.combo(lay.key, lp)?.label == "⌃⌥Space" && HotKeys.twin("left", Combo(code: 0x31, mods: 0x1800), lp) == lay.key && HotKeys.name(lay.key, lp) == "Work" && HotKeys.twin(lay.key, HotKeys.combo(.left, lp)!, lp) == "left", "layouts share the shortcuts fairly")
+        if let d = try? JSONEncoder().encode(lp) { ok(Store.read(d) == lp, "layouts are saved") }; lp.layouts[0].places[0].part.size.width = 1e9; ok(Backup.tidy(lp).layouts.isEmpty, "a broken one in a file is left out")
+        // Updates
+        ok(Release.newer("1.10.0", than: "1.9.2") && Release.newer("2.0", than: "1.9.9") && !Release.newer("1.9.0", than: "1.9.0") && !Release.newer("1.9", than: "1.9.0") && !Release.newer("1.8.2", than: "1.9.0"), "which version is newer")
+        func gh(_ tag: String, _ url: String, _ sha: String) -> Release? { Release.read(Data(#"{"tag_name":"\#(tag)","assets":[{"name":"x-windows-x64.exe"},{"name":"Deskhand-2.0.0-mac-apple-silicon.dmg","size":9,"digest":"\#(sha)","browser_download_url":"\#(url)"}]}"#.utf8)) }
+        let gu = Release.home + "download/v2.0.0/Deskhand-2.0.0-mac-apple-silicon.dmg", gs = "sha256:" + String(repeating: "a", count: 64)
+        ok(gh("v2.0.0", gu, gs)?.version == "2.0.0" && gh("v2.0.0", "https://example.com/a.dmg", gs) == nil && gh("v2.0.0", gu, "") == nil && gh("latest", gu, gs) == nil && Release.read(Data("{}".utf8)) == nil, "only takes Deskhand's own files, with a fingerprint")
         // Calendar
         var c = Calendar(identifier: .gregorian); c.timeZone = TimeZone(identifier: "America/New_York")!; c.firstWeekday = 1; let mar = c.date(from: DateComponents(year: 2026, month: 3, day: 15))!
         let days = Month(mar, c).days(c); ok(days.count == 42 && c.component(.weekday, from: days[0]) == 1 && Set(days).count == 42 && days.allSatisfy { c.component(.hour, from: $0) == 0 }, "a month with a clock change has every day once")
@@ -153,13 +175,13 @@ enum Checks {
         ok(Spot.almost.frame(in: a, gap: 0).map { abs($0.midX - a.midX) < 1.5 && abs($0.midY - a.midY) < 1.5 && abs($0.width - a.width * 0.9) < 2 } == true, "almost full is centered")
         // Shortcuts
         var k = Prefs(); func label(_ s: Spot) -> String { HotKeys.combo(s, k)?.label ?? "-" }
-        ok(HotKeys.all.allSatisfy { x in HotKeys.combo(x.spot, k).map { HotKeys.twin(x.spot, $0, k) == nil } ?? true } && HotKeys.all.count == Spot.allCases.count, "every action has its own keys")
+        ok(HotKeys.all.allSatisfy { x in HotKeys.combo(x.spot, k).map { HotKeys.twin(x.spot.rawValue, $0, k) == nil } ?? true } && HotKeys.all.count == Spot.allCases.count, "every action has its own keys")
         ok(label(.almost) == "⌃⌥A" && label(.full) == "⌃⌥↩" && label(.nextScreen) == "⌃⌥⌘→" && label(.minimize) == "-", "the keys it comes with")
         k.lead = 0x1000 | 0x100; ok(label(.left) == "⌃⌘←" && label(.nextScreen) == "⌃⇧⌘→", "other keys to start with: \(label(.nextScreen))")
-        for m in 0..<16 { let l = Combo.order.enumerated().reduce(0) { $0 | (m >> $1.offset & 1 == 1 ? $1.element.mask : 0) }; guard HotKeys.goodLead(l) else { continue }; k.lead = l; ok(HotKeys.all.allSatisfy { x in HotKeys.combo(x.spot, k).map { HotKeys.twin(x.spot, $0, k) == nil } ?? true }, "no doubles starting with \(Combo.signs(l))") }
+        for m in 0..<16 { let l = Combo.order.enumerated().reduce(0) { $0 | (m >> $1.offset & 1 == 1 ? $1.element.mask : 0) }; guard HotKeys.goodLead(l) else { continue }; k.lead = l; ok(HotKeys.all.allSatisfy { x in HotKeys.combo(x.spot, k).map { HotKeys.twin(x.spot.rawValue, $0, k) == nil } ?? true }, "no doubles starting with \(Combo.signs(l))") }
         ok(!HotKeys.goodLead(0x200) && !HotKeys.goodLead(0x100) && !HotKeys.goodLead(0x1B00), "one key or all four can't start shortcuts")
         k = Prefs(); k.keys["left"] = Combo(code: 0x31, mods: 0x1800); k.keys["right"] = .cleared; k.lead = 0x1000 | 0x100
-        ok(label(.left) == "⌃⌥Space" && label(.right) == "-" && label(.top) == "⌃⌘↑", "own keys stay, cleared ones stay cleared"); ok(HotKeys.twin(.full, Combo(code: 0x31, mods: 0x1800), k) == .left, "finds who has the keys")
+        ok(label(.left) == "⌃⌥Space" && label(.right) == "-" && label(.top) == "⌃⌘↑", "own keys stay, cleared ones stay cleared"); ok(HotKeys.twin("full", Combo(code: 0x31, mods: 0x1800), k) == "left", "finds who has the keys")
         if let d = try? JSONEncoder().encode(k) { ok(Store.read(d) == k, "own keys are saved") }
         ok(HotKeys.problem(Combo(code: 8, mods: 0), system: []) != nil && HotKeys.problem(Combo(code: 8, mods: 0x200), system: []) != nil && HotKeys.problem(Combo(code: 8, mods: 0x100), system: []) != nil, "keys that would break typing or copying are refused")
         ok(HotKeys.problem(Combo(code: 8, mods: 0x1800), system: []) == nil && HotKeys.problem(Combo(code: 0x60, mods: 0), system: []) == nil && HotKeys.problem(Combo(code: 0x31, mods: 0x800), system: [Combo(code: 0x31, mods: 0x800)]) != nil, "good ones, a function key alone, and one macOS has")

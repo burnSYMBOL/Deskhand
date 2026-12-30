@@ -33,6 +33,7 @@ struct Backup: Codable {
         p.gap = min(max(p.gap, 0), 24); p.pointerSpeed = min(max(p.pointerSpeed, 0.25), 4); p.limit = min(max(p.limit, 20), 100); p.awakeMinutes = min(max(p.awakeMinutes, 0), 1440); p.passes = []; p.askKnown = []; p.welcomed = true; p.importsOffered = true
         if !HotKeys.goodLead(p.lead) { p.lead = HotKeys.firstLead }
         if RGB(p.accent) == nil { p.accent = Accent.first }
+        p.layouts = p.layouts.filter { l in l.places.allSatisfy { p in [p.part.minX, p.part.minY, p.part.width, p.part.height].allSatisfy { $0.isFinite && abs($0) < 50 } } }
         var seen = Set<String>(); p.barButtons = p.barButtons.filter { seen.insert($0.id).inserted }
         for b in BarButton.builtIn where !seen.contains(b.id) { p.barButtons.append(b) }
         return p

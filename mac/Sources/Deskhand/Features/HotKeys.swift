@@ -50,15 +50,20 @@ final class HotKeys: ObservableObject {
     static let firstLead = controlKey | optionKey
 
     /// The keys an action has now: the user's own, or the ones it came with. Nil when it has none.
-    static func combo(_ s: Spot, _ p: Prefs) -> Combo? {
-        if let c = p.keys[s.rawValue] { return c.empty ? nil : c }
-        guard let k = all.first(where: { $0.spot == s }), k.code >= 0 else { return nil }
+    static func combo(_ s: Spot, _ p: Prefs) -> Combo? { combo(s.rawValue, p) }
+    static func combo(_ o: String, _ p: Prefs) -> Combo? {
+        if let c = p.keys[o] { return c.empty ? nil : c }
+        guard let s = Spot(rawValue: o), let k = all.first(where: { $0.spot == s }), k.code >= 0 else { return nil }
         let more = k.extra ? [cmdKey, shiftKey, optionKey, controlKey].first { p.lead & $0 == 0 } ?? 0 : 0
         return Combo(code: k.code, mods: p.lead | more)
     }
     static func label(_ s: Spot) -> String? { combo(s, Store.shared.now)?.label }
     /// Another action with the same keys.
-    static func twin(_ s: Spot, _ c: Combo, _ p: Prefs) -> Spot? { all.first { $0.spot != s && combo($0.spot, p) == c }?.spot }
+    static func twin(_ o: String, _ c: Combo, _ p: Prefs) -> String? { owners(p).first { $0 != o && combo($0, p) == c } }
+    /// Everything that can have keys: the places for windows, and the user's layouts.
+    static func owners(_ p: Prefs) -> [String] { all.map(\.spot.rawValue) + p.layouts.map(\.key) }
+    static func name(_ o: String, _ p: Prefs) -> String { Spot(rawValue: o)?.label ?? p.layouts.first { $0.key == o }?.name ?? "" }
+    static func act(_ o: String) { if let s = Spot(rawValue: o) { Snapper.shared.act(s) } else { Layouts.shared.put(String(o.dropFirst(Layout.prefix.count))) } }
     /// The keys that start every shortcut: two or three, and not only Shift.
     static func goodLead(_ m: Int) -> Bool { (2...3).contains(Combo.order.filter { m & $0.mask != 0 }.count) }
 
@@ -81,16 +86,16 @@ final class HotKeys: ObservableObject {
     }
 
     private var refs: [EventHotKeyRef] = []
-    private var installed = false
+    private var installed = false, owners: [String] = []
     /// For checks: hears the shortcut in place of moving a window.
-    var heard: ((Spot) -> Void)?
+    var heard: ((String) -> Void)?
     private(set) var away = false
     static var inSkipped: Bool { NSWorkspace.shared.frontmostApplication.map { Snapper.skips($0.processIdentifier) } ?? false }
     /// Shortcuts macOS would not hand over, because something else has them.
-    @Published private(set) var taken: [Spot] = []
+    @Published private(set) var taken: [String] = []
     /// Off while new keys are being chosen, so pressing them doesn't move a window.
     var paused = false { didSet { if paused != oldValue { if Role.window { WindowSide.shared.send(.paused(paused)) } else { update() } } } }
-    func heardTaken(_ t: [Spot]) { if t != taken { taken = t } }
+    func heardTaken(_ t: [String]) { if t != taken { taken = t } }
 
     private var watcher: Any?
     func update() {
@@ -98,7 +103,7 @@ final class HotKeys: ObservableObject {
         if watcher == nil { watcher = NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main) { [weak self] _ in if let s = self, s.away != Self.inSkipped { s.update() } } }
         away = Self.inSkipped
         refs.forEach { UnregisterEventHotKey($0) }
-        refs = []; var no: [Spot] = []
+        refs = []; var no: [String] = []
         defer { if taken != no { taken = no; Side.shared.tell() } }
         let p = Store.shared.now
         guard p.snapOn, p.hotkeysOn, AX.trusted, !paused, !away else { return }
@@ -108,15 +113,16 @@ final class HotKeys: ObservableObject {
             InstallEventHandler(GetEventDispatcherTarget(), { _, e, _ in
                 var id = EventHotKeyID()
                 GetEventParameter(e, EventParamName(kEventParamDirectObject), EventParamType(typeEventHotKeyID), nil, MemoryLayout<EventHotKeyID>.size, nil, &id)
-                if HotKeys.all.indices.contains(Int(id.id)) { let s = HotKeys.all[Int(id.id)].spot; if let h = HotKeys.shared.heard { h(s) } else { Snapper.shared.act(s) } }
+                let now = HotKeys.shared.owners; if now.indices.contains(Int(id.id)) { let o = now[Int(id.id)]; if let h = HotKeys.shared.heard { h(o) } else { HotKeys.act(o) } }
                 return noErr
             }, 1, &t, nil, nil)
         }
-        for (i, k) in Self.all.enumerated() {
-            guard let c = Self.combo(k.spot, p) else { continue }
+        owners = Self.owners(p)
+        for (i, o) in owners.enumerated() {
+            guard let c = Self.combo(o, p) else { continue }
             var ref: EventHotKeyRef?
             let r = RegisterEventHotKey(UInt32(c.code), UInt32(c.mods), EventHotKeyID(signature: 0x4448_4E44, id: UInt32(i)), GetEventDispatcherTarget(), 0, &ref)
-            if r == noErr, let ref { refs.append(ref) } else { no.append(k.spot) }
+            if r == noErr, let ref { refs.append(ref) } else { no.append(o) }
         }
     }
 }
@@ -124,15 +130,15 @@ final class HotKeys: ObservableObject {
 /// Listens for the new keys of one action.
 final class KeyRecorder: ObservableObject {
     static let shared = KeyRecorder()
-    @Published private(set) var spot: Spot?
+    @Published private(set) var owner: String?
     @Published private(set) var held = ""
     @Published private(set) var trouble: String?
     /// The keys belong to another action: offer to move them here.
-    @Published private(set) var swap: (to: Spot, from: Spot, combo: Combo)?
+    @Published private(set) var swap: (to: String, from: String, combo: Combo)?
     private var monitor: Any?
 
-    func start(_ s: Spot) {
-        stop(); trouble = nil; swap = nil; spot = s; HotKeys.shared.paused = true
+    func start(_ o: String) {
+        stop(); trouble = nil; swap = nil; owner = o; HotKeys.shared.paused = true
         monitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .flagsChanged]) { [weak self] e in
             if e.type == .flagsChanged { self?.held = Combo.signs(Combo.mods(e.modifierFlags)) } else if !e.isARepeat { self?.press(Combo(code: Int(e.keyCode), mods: Combo.mods(e.modifierFlags))) }
             return nil
@@ -141,17 +147,17 @@ final class KeyRecorder: ObservableObject {
     func stop() {
         if let monitor { NSEvent.removeMonitor(monitor) }
         monitor = nil; held = ""
-        if spot != nil { spot = nil; HotKeys.shared.paused = false }
+        if owner != nil { owner = nil; HotKeys.shared.paused = false }
     }
     func press(_ c: Combo) {
-        guard let s = spot else { return }
+        guard let o = owner else { return }
         if c.mods == 0, c.code == kVK_Escape { trouble = nil; stop(); return }
-        if c.mods == 0, c.code == kVK_Delete || c.code == kVK_ForwardDelete { trouble = nil; Store.shared.p.keys[s.rawValue] = Combo.cleared; stop(); return }
+        if c.mods == 0, c.code == kVK_Delete || c.code == kVK_ForwardDelete { trouble = nil; Store.shared.p.keys[o] = Combo.cleared; stop(); return }
         if let p = HotKeys.problem(c) { trouble = p; return } // keeps listening
         trouble = nil
-        if let other = HotKeys.twin(s, c, Store.shared.p) { stop(); swap = (s, other, c); return }
-        Store.shared.p.keys[s.rawValue] = c; stop()
+        if let other = HotKeys.twin(o, c, Store.shared.p) { stop(); swap = (o, other, c); return }
+        Store.shared.p.keys[o] = c; stop()
     }
-    func takeOver() { if let x = swap { swap = nil; var p = Store.shared.p; p.keys[x.from.rawValue] = Combo.cleared; p.keys[x.to.rawValue] = x.combo; Store.shared.p = p } }
+    func takeOver() { if let x = swap { swap = nil; var p = Store.shared.p; p.keys[x.from] = Combo.cleared; p.keys[x.to] = x.combo; Store.shared.p = p } }
     func leave() { stop(); trouble = nil; swap = nil }
 }

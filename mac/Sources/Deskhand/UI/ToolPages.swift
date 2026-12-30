@@ -60,13 +60,13 @@ struct AwakePage: View {
         FeaturePage(page: .awake) {
             Card(pad: 18) {
                 HStack(spacing: 18) {
-                    Image(systemName: now.on ? "cup.and.saucer.fill" : "cup.and.saucer").font(.system(size: 40, weight: .light)).foregroundStyle(now.on ? Color.brand : .secondary).frame(width: 64)
+                    Image(systemName: now.any ? "cup.and.saucer.fill" : "cup.and.saucer").font(.system(size: 40, weight: .light)).foregroundStyle(now.any ? Color.brand : .secondary).frame(width: 64)
                     VStack(alignment: .leading, spacing: 3) {
-                        Text(now.on ? "Staying awake" : "Sleeping as usual").font(.system(size: 17, weight: .semibold))
-                        Text(now.on ? now.until.map { "Until \($0.formatted(date: .omitted, time: .shortened))" } ?? "Until you turn it off" : "Off whenever Deskhand starts").font(.system(size: 13)).foregroundStyle(.secondary)
+                        Text(now.any ? "Staying awake" : "Sleeping as usual").font(.system(size: 17, weight: .semibold))
+                        Text(now.any ? now.why : "Off whenever Deskhand starts").font(.system(size: 13)).foregroundStyle(.secondary)
                     }
                     Spacer()
-                    if now.on { Button("Turn off") { side.send(.awake(nil)) }.controlSize(.large) }
+                    if now.any { Button("Turn off") { side.send(.awake(nil)) }.controlSize(.large) }
                     else { Button("Keep awake") { side.send(.awake(store.p.awakeMinutes)) }.buttonStyle(.borderedProminent).tint(.brandDeep).controlSize(.large) }
                 }
             }
@@ -83,6 +83,8 @@ struct AwakePage: View {
                 Rule()
                 Switch("Always show the cup in the menu bar", "Otherwise only while the Mac is kept awake. Click it to turn that on or off", $store.p.awakeIcon)
             }
+            SectionTitle("Stay awake while these are open")
+            AppList(apps: $store.p.awakeApps, empty: "Add an app such as Blender, HandBrake or Unity, and the Mac stays awake until you quit it.")
             Text("Closing the lid still puts a MacBook to sleep.").font(.system(size: 12.5)).foregroundStyle(.secondary)
         }
     }
