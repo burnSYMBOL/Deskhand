@@ -63,6 +63,7 @@ enum Guard {
 
     /// There is a background copy only while there is something to block.
     private static func sync(restart: Bool) {
+        if Store.defaults != UserDefaults.standard { return } // the checks have settings of their own and must leave the real copy alone
         let p = Store.shared.now, home = "gui/\(getuid())"
         guard p.netStays, p.netOn, !p.blocked.isEmpty, settled, let exe = Bundle.main.executablePath else {
             if FileManager.default.fileExists(atPath: plist.path) { launchctl("bootout", "\(home)/\(label)"); try? FileManager.default.removeItem(at: plist) }
