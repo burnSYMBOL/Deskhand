@@ -24,7 +24,7 @@ int dh_responsible(int pid) {
 static _Atomic bool ask_again;
 void dh_ask_again(bool on) { ask_again = on; }
 
-bool dh_watch_connections(dispatch_queue_t queue, void (^found)(CFDictionaryRef)) {
+bool dh_watch_connections(dispatch_queue_t queue, void (^found)(CFDictionaryRef, int64_t)) {
     void *lib = dlopen("/System/Library/PrivateFrameworks/NetworkStatistics.framework/NetworkStatistics", RTLD_LAZY);
     if (!lib) return false;
     void *(*create)(CFAllocatorRef, dispatch_queue_t, void (^)(void *, void *)) = dlsym(lib, "NStatManagerCreate");
@@ -34,14 +34,16 @@ bool dh_watch_connections(dispatch_queue_t queue, void (^found)(CFDictionaryRef)
     void (*ask)(void *) = dlsym(lib, "NStatSourceQueryDescription");
     void (*onEnd)(void *, void (^)(void)) = dlsym(lib, "NStatSourceSetRemovedBlock");
     if (!create || !tcp || !udp || !onInfo || !ask) return false;
+    static int64_t last; // only touched on this queue
     void *manager = create(kCFAllocatorDefault, queue, ^(void *source, void *unused) {
-        onInfo(source, ^(CFDictionaryRef d) { if (d) found(d); });
+        const int64_t number = ++last;
+        onInfo(source, ^(CFDictionaryRef d) { if (d) found(d, number); });
         ask(source);
         if (ask_again && onEnd) {
             __block bool gone = false; // both happen on this queue
-            onEnd(source, ^{ gone = true; });
-            const int ms[] = {10, 30, 80, 250, 1000, 4000};
-            for (int i = 0; i < 6; i++) dispatch_after(dispatch_time(DISPATCH_TIME_NOW, ms[i] * NSEC_PER_MSEC), queue, ^{ if (!gone) ask(source); });
+            onEnd(source, ^{ gone = true; found(NULL, number); });
+            const int ms[] = {3, 10, 30, 80, 250, 1000, 4000};
+            for (int i = 0; i < 7; i++) dispatch_after(dispatch_time(DISPATCH_TIME_NOW, ms[i] * NSEC_PER_MSEC), queue, ^{ if (!gone) ask(source); });
         }
     });
     if (!manager) return false;

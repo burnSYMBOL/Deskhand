@@ -44,7 +44,7 @@ final class Firewall {
             rules = r + held.map { (id: $0, prefix: $0) }; targets = [:]; young = [:]; counted = c; left = l; dh_ask_again(!c.isEmpty)
             let now = mach_absolute_time(); since = Dictionary(uniqueKeysWithValues: c.map { ($0.id, since[$0.id] ?? now) }); if c.isEmpty { sockets = [:] }
             guard !rules.isEmpty || !counted.isEmpty || asking || logging else { rest(); return }
-            if !watching { watching = dh_watch_connections(queue) { [weak self] in self?.connection($0! as NSDictionary) } }
+            if !watching { watching = dh_watch_connections(queue) { [weak self] d, n in if let d { self?.connection(d as NSDictionary, n) } else { self?.ended(n) } } }
             // Without this macOS may answer late to save power, as it does for apps that have no window open.
             if busy == nil { busy = ProcessInfo.processInfo.beginActivity(options: [.userInitiatedAllowingIdleSystemSleep, .latencyCritical], reason: "Blocking") }
             reports.start(on: queue, heard: { [weak self] in self?.reported($0) }, state: { [weak self] in
@@ -111,19 +111,24 @@ final class Firewall {
         DispatchQueue.main.async { Passes.shared.connected(id) }
     }
     /// An ordinary socket. The watcher tells about it several times: first without an address, while its program certainly still runs, and with one later.
-    private struct Socket { var app: String?, pid: pid_t = 0, far = false, done = false }
-    private var sockets: [String: Socket] = [:], since: [String: UInt64] = [:]
-    private func socket(_ d: NSDictionary, _ pids: [pid_t]) {
-        guard let key = d["uuid"] as? String else { return }
+    struct Socket { var app: String?, pid: pid_t = 0, far = false, done = false }
+    private var sockets: [Int64: Socket] = [:], since: [String: UInt64] = [:]
+    private func socket(_ d: NSDictionary, _ number: Int64, _ pids: [pid_t]) {
         let born = (d["startAbsoluteTime"] as? NSNumber)?.uint64Value ?? .max
-        if sockets[key] == nil {
-            if sockets.count > 3000 { sockets = [:] }
-            sockets[key] = Socket()
-            who(pids) { [weak self] id, pid in guard let s = self, born > s.since[id] ?? 0 else { return }; s.sockets[key]?.app = id; s.sockets[key]?.pid = pid; s.settle(key) }
+        if sockets[number] == nil {
+            sockets[number] = Socket()
+            who(pids) { [weak self] id, pid in guard let s = self, born > s.since[id] ?? 0 else { return }; s.sockets[number]?.app = id; s.sockets[number]?.pid = pid; s.settle(number) }
         }
-        if let a = d["remoteAddress"] as? Data, let (_, port) = Links.read(a), ![0, 53, 5353].contains(port), !Self.isLoopback(a) { sockets[key]?.far = true; settle(key) }
+        if Self.isReal(d) { sockets[number]?.far = true; settle(number) }
     }
-    private func settle(_ key: String) { if let s = sockets[key], !s.done, s.far, let a = s.app { sockets[key]?.done = true; count(a, s.pid) } }
+    /// It is over. Who it belonged to may still be found out a moment later.
+    private func ended(_ number: Int64) { if sockets[number] != nil { queue.asyncAfter(deadline: .now() + 1) { [weak self] in self?.sockets[number] = nil } } }
+    private func settle(_ number: Int64) { if let s = sockets[number], !s.done, s.far, let a = s.app { sockets[number]?.done = true; count(a, s.pid) } }
+    /// Whether a socket goes somewhere on the internet. Programs also open UDP ones that send nothing, only to find out which way is open.
+    static func isReal(_ d: NSDictionary) -> Bool {
+        guard let a = d["remoteAddress"] as? Data, let (_, port) = Links.read(a), ![0, 53, 5353].contains(port), !isLoopback(a) else { return false }
+        return !(d["provider"] as? String ?? "").hasPrefix("UDP") || ["txBytes", "rxBytes"].contains { (d[$0] as? NSNumber)?.intValue ?? 0 > 0 }
+    }
 
     /// Looks at every process once: when blocking starts, and whenever a report may have been missed.
     private func everything() {
@@ -194,10 +199,10 @@ final class Firewall {
     }
     private var listed = Set<pid_t>() // only used while no reports come in
 
-    private func connection(_ d: NSDictionary) {
+    private func connection(_ d: NSDictionary, _ number: Int64) {
         guard !rules.isEmpty || !counted.isEmpty || asking || logging else { return }
         let real = (d["processID"] as? NSNumber)?.int32Value ?? 0, acting = (d["epid"] as? NSNumber)?.int32Value ?? 0
-        if !counted.isEmpty { socket(d, [real, acting]) }
+        if !counted.isEmpty { socket(d, number, [real, acting]) }
         let to = (d["remoteAddress"] as? Data).flatMap(Links.read), kind = (d["provider"] as? String ?? "").hasPrefix("TCP") ? "TCP" : "UDP"
         if logging, let to, to.1 != 0 { let who = acting > 1 ? acting : real; Journal.shared.saw(who, to.0, to.1, kind, stopped: rule(for: who) != nil) }
         guard !rules.isEmpty || asking else { return }

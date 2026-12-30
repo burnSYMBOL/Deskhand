@@ -11,9 +11,10 @@
 int dh_cut(int pid);
 /// The app a helper process works for (WebKit's network process -> the app showing the page).
 int dh_responsible(int pid);
-/// Calls back with a description of every new network connection on this Mac.
+/// Calls back with a description of every new network connection on this Mac, and its number. The `uuid` in the description is the program's,
+/// not the connection's. While connections are counted, NULL says that this one is over.
 void dh_ask_again(bool on);
-bool dh_watch_connections(dispatch_queue_t queue, void (^found)(CFDictionaryRef info));
+bool dh_watch_connections(dispatch_queue_t queue, void (^found)(CFDictionaryRef info, int64_t number));
 
 typedef struct { int channels; int policies; int inet; } dh_fds;
 /// What network handles a process holds. `inet` is only filled in when `deep` is true.

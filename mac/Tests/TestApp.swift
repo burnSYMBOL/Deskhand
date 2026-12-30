@@ -28,7 +28,7 @@ final class D: NSObject, NSApplicationDelegate, WKNavigationDelegate {
             func go(_ n: Int) {
                 let u = ["https://example.com/", "https://www.wikipedia.org/robots.txt"][n / 2 % 2] + "?\(UInt32.random(in: 0...UInt32.max))", t = Process(), o = Pipe()
                 func end(_ got: Int) { DispatchQueue.main.async { say(got > 0 ? "got \(n)" : "stopped \(n)"); DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { go(n + 1) } } }
-                if n % 2 == 1 { t.executableURL = URL(fileURLWithPath: "/usr/bin/curl"); t.arguments = ["-s", "-m", "3", u]; t.standardOutput = o; try? t.run(); DispatchQueue.global().async { end(o.fileHandleForReading.readDataToEndOfFile().count) } }
+                if n % 2 == 1 || CommandLine.arguments.contains("helpers") { /* exactly one connection each */ t.executableURL = URL(fileURLWithPath: "/usr/bin/curl"); t.arguments = ["-s", "-m", "3", u]; t.standardOutput = o; try? t.run(); DispatchQueue.global().async { end(o.fileHandleForReading.readDataToEndOfFile().count) } }
                 else { let c = URLSessionConfiguration.ephemeral; c.timeoutIntervalForResource = 2; URLSession(configuration: c).dataTask(with: URL(string: u)!) { d, _, _ in end(d?.count ?? 0) }.resume() }
             }
             DispatchQueue.main.asyncAfter(deadline: .now() + 3) { go(0) }

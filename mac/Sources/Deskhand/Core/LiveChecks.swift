@@ -187,10 +187,10 @@ enum LiveChecks {
         log = to; FileManager.default.createFile(atPath: log, contents: nil)
         let ref = AppRef(url: URL(fileURLWithPath: app)); var p = Prefs()
         p.snapOn = false; p.mouseOn = false; p.barOn = false; p.mcOn = false; p.quitOn = false; p.menuIcon = false; p.netStays = false; p.blocked = [ref]
-        let pass = kind == "links" ? Pass.make(ref.id, .links, 6) : kind == "minutes" ? Pass(app: ref.id, until: Date().addingTimeInterval(11)) : Pass.make(ref.id, .opens, 1)
+        let pass = kind == "links" || kind == "exact" ? Pass.make(ref.id, .links, 6) : kind == "minutes" ? Pass(app: ref.id, until: Date().addingTimeInterval(11)) : Pass.make(ref.id, .opens, 1)
         p.passes = [pass]; Store.shared.p = p; Passes.shared.update(); Firewall.shared.update(); Live.shared.listen(); let bag = Store.shared.changed.sink { Engine.apply($0, Store.shared.p) }; wait(2)
         func launch() -> NSRunningApplication? {
-            let c = NSWorkspace.OpenConfiguration(); c.createsNewApplicationInstance = true; c.arguments = [log, "count"]; c.activates = false; var t: NSRunningApplication?
+            let c = NSWorkspace.OpenConfiguration(); c.createsNewApplicationInstance = true; c.arguments = [log, "count"] + (kind == "exact" ? ["helpers"] : []); c.activates = false; var t: NSRunningApplication?
             NSWorkspace.shared.openApplication(at: URL(fileURLWithPath: app), configuration: c) { x, _ in DispatchQueue.main.async { t = x } }; for _ in 0..<50 where t == nil { wait(0.1) }; return t
         }
         guard let one = launch() else { ok(false, "the test app opens"); return }
@@ -201,7 +201,7 @@ enum LiveChecks {
         } else {
             for _ in 0..<50 where !Store.shared.p.passes.isEmpty { wait(0.5) }
             let got = said("got"), used = Passes.shared.used[pass.id]; ok(Store.shared.p.passes.isEmpty, "the pass ended"); wait(6)
-            ok(kind == "links" ? (4...6).contains(got) : got > 3, "\(got) loads came through\(kind == "links" ? " of 6 allowed connections" : ""), last count \(used.map(String.init) ?? "-")")
+            ok(kind == "exact" ? got == 6 : kind == "links" ? (3...6).contains(got) : got > 3, "\(got) loads came through\(kind == "links" ? " of 6 allowed connections, a page may take two" : kind == "exact" ? " of exactly 6 allowed connections" : ""), last count \(used.map(String.init) ?? "-")")
             ok(said("got") <= got && said("stopped") >= 2, "after that nothing did (\(said("stopped")) stopped)"); kill(one.processIdentifier, SIGTERM)
         }
         Firewall.shared.stop(); _ = bag
