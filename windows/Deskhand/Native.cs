@@ -126,6 +126,9 @@ static unsafe class Win
     }
     /// <summary>The window as you see it, without the invisible border Windows adds around it.</summary>
     public static Box Frame(nint h) { if (DwmGetWindowAttribute(h, 9, out Box r, sizeof(Box)) == 0 && r.Width > 0) return r; GetWindowRect(h, out r); return r; }
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)] struct MonitorNamed { public int Size; public Box Monitor, Work; public uint Flags; [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)] public string Name; }
+    [DllImport("user32", CharSet = CharSet.Unicode, EntryPoint = "GetMonitorInfoW")] static extern bool GetMonitorNamed(nint m, ref MonitorNamed i);
+    public static string ScreenName(nint m) { var i = new MonitorNamed { Size = Marshal.SizeOf<MonitorNamed>(), Name = "" }; return GetMonitorNamed(m, ref i) ? i.Name : ""; }
     public static MonitorInfo Monitor(nint m) { var i = new MonitorInfo { Size = sizeof(MonitorInfo) }; GetMonitorInfoW(m, ref i); return i; }
 }
 

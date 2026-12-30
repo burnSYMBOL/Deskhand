@@ -23,6 +23,7 @@ public static class Program
         if (args is ["--firewall", var pipe]) return Net.Helper(pipe);
         if (args is ["--change", var change]) return Startup.Perform(change);
         if (args is ["--fix-wheel"]) return Wheel.Fix();
+        if (args is ["--after", var before]) Updater.After(before); // an update: the one before has to end first
         AppDomain.CurrentDomain.UnhandledException += (_, e) => Log("Stopped: " + e.ExceptionObject);
         TaskScheduler.UnobservedTaskException += (_, e) => { Log("Task: " + e.Exception); e.SetObserved(); };
         if (args is ["--window", ..])
@@ -80,7 +81,7 @@ public sealed class App : Application
         Dispatcher.UIThread.UnhandledException += (_, e) => { Program.Log("Window: " + e.Exception); e.Handled = true; };
         if (Program.Window)
         {
-            void Front() { if (_w == null) return; _w.Show(); if (_w.WindowState == WindowState.Minimized) _w.WindowState = WindowState.Normal; _w.Activate(); }
+            void Front(string page = "") { if (_w == null) return; if (page != "") _w.Go(page); _w.Show(); if (_w.WindowState == WindowState.Minimized) _w.WindowState = WindowState.Normal; _w.Activate(); }
             // With the window goes the whole program, and with that every bit of memory it used.
             WindowSide.Start(() => { Paint(); _w = new MainWindow(); _w.Closed += (_, _) => life.Shutdown(); Front(); Program.WindowReady?.Invoke(_w); }, Front, () => _w?.Refresh(), f => _w?.Heard(f));
             return;
@@ -92,12 +93,13 @@ public sealed class App : Application
         // Deskhand was stopped before it could block these again, or programs were left waiting for an answer, or it has to watch for new ones.
         Task.Run(async () => { if ((left || Prefs.Now.AskOn || Net.Left()) && await Net.Apply() is { } no) { Program.Log(no); Side.Trouble = Prefs.Now.AskOn ? "Nobody is watching for new apps. " + no : no; Side.Tell(); } });
         if (StartUp.On) StartUp.Set(true); // the program may have been moved since
+        Updater.Clean(); Prefs.Changed += AwakeApps.Update; AwakeApps.Update();
         Input.Start(); SeamDrag.Changed(); Tray(); Prefs.Changed += Tray; Awake.Changed += () => Dispatcher.UIThread.Post(Tray);
         bool screen = Prefs.Now.AwakeScreen; Prefs.Changed += () => { if (screen != Prefs.Now.AwakeScreen) { screen = Prefs.Now.AwakeScreen; Awake.Again(); } };
         new Thread(() => { while (Program.ShowSignal!.WaitOne()) Dispatcher.UIThread.Post(() => Open()); }) { IsBackground = true }.Start();
-        if (!Prefs.Now.Welcomed || life.Args?.Contains("--quiet") != true) Open();
+        if (!Prefs.Now.Welcomed || life.Args?.Contains("--quiet") != true) Open(life.Args?.Contains("--after") == true ? "General" : "");
     }
-    static void Open() => Side.Show();
+    static void Open(string page = "") => Side.Show(page);
     /// <summary>Ends all of Deskhand, also when asked in the window.</summary>
     internal static void Quit() { if (Program.Window) { WindowSide.Send("quit"); return; } (Current?.ApplicationLifetime as IClassicDesktopStyleApplicationLifetime)?.Shutdown(); }
     void Tray()
@@ -108,13 +110,16 @@ public sealed class App : Application
         var m = new NativeMenu();
         void Add(string t, Action a, bool? on = null) { var i = new NativeMenuItem(t); if (on is { } v) { i.ToggleType = MenuItemToggleType.CheckBox; i.IsChecked = v; } i.Click += (_, _) => a(); m.Items.Add(i); }
         Add("Last two side by side", () => FromMenu(Spot.Pair));
+        var layouts = new NativeMenu(); void Lay(string t, Action a) { var i = new NativeMenuItem(t); i.Click += (_, _) => a(); layouts.Items.Add(i); }
+        foreach (var l in Prefs.Now.Layouts) Lay(l.Name, () => Layouts.Put(l.Id)); if (layouts.Items.Count > 0) layouts.Items.Add(new NativeMenuItemSeparator());
+        Lay("Save the windows as they are now", () => Layouts.Save(null, () => Open("Windows"))); m.Items.Add(new NativeMenuItem("Layouts") { Menu = layouts });
         m.Items.Add(new NativeMenuItemSeparator());
         foreach (var (name, get, set) in MainWindow.Features) Add(name, () => { bool v = !get(Prefs.Now); if (name == "Internet") { Block(v); return; } Prefs.Set(p => set(p, v)); }, get(Prefs.Now));
         m.Items.Add(new NativeMenuItemSeparator());
         var awake = new NativeMenu(); void Hours(string t, Action a) { var i = new NativeMenuItem(t); i.Click += (_, _) => a(); awake.Items.Add(i); }
-        if (Awake.On) { Hours(Awake.Until is { } u ? $"Turn off (awake until {u.ToLocalTime():t})" : "Turn off", Awake.Stop); awake.Items.Add(new NativeMenuItemSeparator()); }
+        if (Awake.Any) { var why = Awake.Why(Awake.On, Awake.Until, Awake.Apps); Hours($"Turn off (awake {char.ToLower(why[0])}{why[1..]})", Awake.Stop); awake.Items.Add(new NativeMenuItemSeparator()); }
         Hours(Awake.Label(0), () => Awake.Start(0)); foreach (var n in Awake.Choices) Hours("For " + Awake.Label(n), () => Awake.Start(n));
-        m.Items.Add(new NativeMenuItem(Awake.On ? "Keep awake (on)" : "Keep awake") { Menu = awake }); _tray.ToolTipText = Awake.On ? "Deskhand. Keeping this PC awake" : "Deskhand";
+        m.Items.Add(new NativeMenuItem(Awake.Any ? "Keep awake (on)" : "Keep awake") { Menu = awake }); _tray.ToolTipText = Awake.Any ? "Deskhand. Keeping this PC awake" : "Deskhand";
         m.Items.Add(new NativeMenuItemSeparator());
         Add("Open Deskhand", () => Open()); Add("Quit Deskhand", Quit);
         _tray.Menu = m;

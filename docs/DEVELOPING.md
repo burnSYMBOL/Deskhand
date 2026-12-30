@@ -21,6 +21,9 @@ One small app for windows, scrolling, selected text and internet access. Two nat
 | Save every setting in one file, restore it, and undo that | yes | yes |
 | Text bar: black glass, the accent color under the cursor | yes | yes |
 | Keep awake, with or without an end | yes, with a cup in the menu bar while it does | yes, also in the menu by the clock |
+| Keep awake while chosen apps are open | yes | yes |
+| Saved window layouts, each with its own shortcut | yes | yes |
+| Update from GitHub, only when asked | yes | yes |
 | Startup items, processes and services | yes | yes |
 | Ask before a new app goes online (off at first) | yes | yes |
 | Log of connections, up to 30 days (off at first) | yes | yes |
@@ -62,10 +65,10 @@ The Windows program is neither packed nor compiled at start, which makes the fil
 
 A `Pass` lasts for a time, a number of opens or a number of connections (`Passes`). An open lasts until the app quits. The first connection over the limit blocks the app again and ends its other connections.
 
-- On the Mac connections are counted as they open: one kernel log line for each made with Apple's networking library, and one watcher entry for each ordinary socket. Only administrators get this choice, because only they may read the log. If the log ends, the pass ends.
+- On the Mac connections are counted as they open: one kernel log line for each made with Apple's networking library, and one watcher entry for each ordinary socket. The `uuid` in a watcher report names the program, not the connection, so `dh_watch_connections` numbers the connections itself; UDP sockets only count once they carried data, because programs open some just to find a route. Only administrators get this choice, because only they may read the log. If the log ends, the pass ends.
 - With Deskhand closed the background copy goes on with time passes and blocks the others, because nobody counts.
-- On Windows the helper with administrator rights puts every block back when Deskhand closes or crashes. Connections are counted twice a second, so very short ones can be missed, and connections over UDP (such as QUIC) are not counted.
-- `--live pass <test app> <log> links|minutes|opens` proves it with a real app, and `--live side` uses the settings window the way a person would.
+- On Windows the helper with administrator rights puts every block back when Deskhand closes or crashes. Connections are counted about seven times a second while such a pass runs, so very short ones can be missed, and connections over UDP (such as QUIC) are not counted.
+- `--live pass <test app> <log> exact|links|minutes|opens` proves it with a real app, and `--live side` uses the settings window the way a person would.
 
 ## Tools
 
@@ -75,6 +78,10 @@ A `Pass` lasts for a time, a number of opens or a number of connections (`Passes
 - **Uninstall**: matches by bundle ID at a dot, so `com.maker.app` never takes files of `com.maker.apps`. Things that only share the name are shown but not ticked. Everything goes to the Trash and can be put back. `Uninstall.allowed` is the last word on what may be moved.
 - **Startup**: on the Mac `launchctl disable` and `enable`, on Windows the same marks Task Manager uses, so files and entries stay. Parts of macOS and Windows can't be changed. Processes are read every 3 seconds, only while that page is open.
 - `--live bar <folder>` tries the bar, calendar and cup in the real menu bar, `--live job` turns a real startup item off and on (macOS shows a note).
+
+- **Layouts** (`Layouts`): a window is saved as fractions of its screen beside the Dock or taskbar, with the title only when the app has several windows. Putting a layout back opens closed apps and waits for their windows, at most 20 seconds; nothing runs at other times. Apps from the Microsoft Store that share `ApplicationFrameHost.exe` are placed when open, but can't be opened. `--live layout <test app> <log>` tries it, and keeping awake while an app is open.
+- **Awake while apps are open** (`Awake`): macOS reports every app that opens or quits. On Windows an app is noticed when a window comes to the front, and Windows reports its end.
+- **Updates** (`Updater`): asks GitHub for the latest release, only after a click and only in the window's own program. The file must come from this repository and match GitHub's SHA-256. On a Mac the app inside must also fulfill the installed one's designated requirement, so only builds signed with the same certificate can replace it; copies signed ad hoc never update themselves. The old app goes to the Trash. On Windows the running program is renamed, replaced and deleted at the next start. `--live update <dmg> <copy of an older app>` tries it on a copy. Releases need files named `Deskhand-<version>-mac-apple-silicon.dmg`, `-windows-x64.exe` and `-windows-arm64.exe` and a tag `v<version>`.
 
 ## New apps and the log
 

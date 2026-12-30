@@ -37,6 +37,9 @@ public readonly record struct Combo(uint Key, uint Mods)
 /// <summary>A key that changes what a drag does while it is held.</summary>
 public enum HeldKey { Ctrl, Alt, Shift }
 
+/// <summary>What a shortcut does: put a window somewhere, or put a whole layout back.</summary>
+public readonly record struct Owner(Spot? Spot, string? Layout = null) { public static implicit operator Owner(Spot s) => new(s); }
+
 /// <summary>Which keys do what: the ones Deskhand comes with, and the user's own.</summary>
 public static class Shortcuts
 {
@@ -50,17 +53,21 @@ public static class Shortcuts
     public const uint FirstLead = 3; // Ctrl and Alt
     public static bool GoodLead(uint m) => Combo.Count(m) is 2 or 3;
 
-    /// <summary>The keys an action has now. Null when it has none.</summary>
-    public static Combo? For(Spot s, Prefs p)
+    /// <summary>The keys an action or a layout has now. Null when it has none.</summary>
+    public static Combo? For(Owner o, Prefs p)
     {
+        if (o.Spot is not { } s) return p.Layouts.FirstOrDefault(l => l.Id == o.Layout)?.Keys;
         if (p.Keys.TryGetValue(s, out var own)) return own.Empty ? null : own;
         var k = All.FirstOrDefault(x => x.Spot == s);
         if (k.Key == 0) return null;
         uint more = k.Extra ? new uint[] { 4, 1, 2, 8 }.First(m => (p.Lead & m) == 0) : 0;
         return new(k.Key, p.Lead | more);
     }
-    /// <summary>Another action with the same keys.</summary>
-    public static Spot? Twin(Spot s, Combo c, Prefs p) { foreach (var k in All) if (k.Spot != s && For(k.Spot, p) == c) return k.Spot; return null; }
+    /// <summary>Everything that can have keys: the places for windows, and the user's layouts.</summary>
+    public static IEnumerable<Owner> Owners(Prefs p) => All.Select(k => (Owner)k.Spot).Concat(p.Layouts.Select(l => new Owner(null, l.Id)));
+    public static string Name(Owner o, Prefs p) => o.Spot is { } s ? s.Label() : p.Layouts.FirstOrDefault(l => l.Id == o.Layout)?.Name ?? "";
+    /// <summary>Something else with the same keys.</summary>
+    public static Owner? Twin(Owner o, Combo c, Prefs p) { foreach (var k in Owners(p)) if (k != o && For(k, p) == c) return k; return null; }
 
     /// <summary>Why keys can't be used, in words for the user. Null when they are fine.</summary>
     public static string? Problem(Combo c)

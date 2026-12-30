@@ -29,13 +29,14 @@ public sealed partial class MainWindow : Window
         Opened += (_, _) => { Refresh(); }; Closed += (_, _) => { _tick.Stop(); _watch.Stop(); }; _watch.Tick += (_, _) => { if (WindowState != WindowState.Minimized) { if (_page == "Battery") BatteryLook(); else Look(); } };
         Activated += (_, _) => { if (_page == "Mouse") Refresh(); }; // back from Windows' settings
         AddHandler(KeyDownEvent, KeyPressed, RoutingStrategies.Tunnel); AddHandler(KeyUpEvent, KeyLetGo, RoutingStrategies.Tunnel);
-        Deactivated += (_, _) => { if (_rec != null) { StopRecording(); Refresh(); } }; Closed += (_, _) => { StopRecording(); Input.TakenChanged -= KeysMoved; }; Input.TakenChanged += KeysMoved;
+        Deactivated += (_, _) => { if (_rec != null) { StopRecording(); Refresh(); } }; Closed += (_, _) => { StopRecording(); Input.TakenChanged -= KeysMoved; }; Input.TakenChanged += KeysMoved; Updater.Changed += Updated; Closed += (_, _) => Updater.Changed -= Updated;
         Refresh();
     }
     /// <summary>News from the main program.</summary>
-    internal void Heard(Facts f) { if (f.Trouble != null) _netTrouble = f.Trouble; if (_page == "Keep awake") Refresh(); if (_page != "Internet" || _netBusy) return; if (f.Trouble != null) Refresh(); else FillNet(); }
+    internal void Heard(Facts f) { if (f.Trouble != null) _netTrouble = f.Trouble; if (_page == "Keep awake" || _page == "Windows" && _note != f.LayoutNote) Refresh(); _note = f.LayoutNote; if (_page != "Internet" || _netBusy) return; if (f.Trouble != null) Refresh(); else FillNet(); }
+    string? _note;
     void KeysMoved() => Dispatcher.UIThread.Post(() => { if (_page == "Windows" && _rec == null) Refresh(); });
-    public void Go(string page) { if (page == "Startup") { _items = null; _startTrouble = null; } StopRecording(); _recTrouble = null; _swap = null; _page = page; _scroll = 0; Refresh(); }
+    public void Go(string page) { if (page == "Startup") { _items = null; _startTrouble = null; } StopRecording(); _recTrouble = null; _swap = null; _gone = null; _page = page; _scroll = 0; Refresh(); }
 
     public void Refresh()
     {
@@ -133,6 +134,7 @@ public sealed partial class MainWindow : Window
                 Ui.Line2("Hold this to size just one of them", null, Ui.Pick("Hold this to size just one of them", Enum.GetNames<HeldKey>(), (int)P.SeamKey, n => Set(p => p.SeamKey = (HeldKey)n))),
                 Ui.Option("Offer a window for the other half", "After one window takes a half, pick what goes beside it", P.PickerOn, v => Set(p => p.PickerOn = v)),
                 Ui.Line2("Space around windows", null, Ui.Row(8, gap, gapText))),
+            Ui.T("Saved layouts", 13, FontWeight.SemiBold), LayoutsCard(),
             KeysCard(desk),
             Ui.T("Never use it in", 13, FontWeight.SemiBold), AppList(P.SnapSkips, (p, l) => p.SnapSkips = l, "It works in every app. Add one to turn off swipes, shared lines and shortcuts there."),
             Ui.Note("Dragging a window to a screen edge is built into Windows and keeps working. Apps running as administrator can't be moved."));
@@ -366,6 +368,7 @@ public sealed partial class MainWindow : Window
         if (_before is { } b) file.Children.Add(In(Ui.Notice("info", "Your settings were restored.", Ui.Brand, "Undo", async () => { _before = null; _fileTrouble = null; await Put(b.Settings, b.Login); Refresh(); })));
         static Control In(Control c) { c.Margin = new(12, 0, 12, 12); return c; }
         return Ui.Col(16, Head("General", null), Ui.CardOf(Ui.Option("Open when I sign in", null, StartUp.On, StartUp.Set), Ui.Option("Show an icon by the clock", P.Tray ? null : "Open Deskhand again to see this window", P.Tray, v => Set(p => p.Tray = v, true))),
+            UpdateCard(),
             Ui.CardOf(Ui.Line2("Accent color", "Also the button you point at in the text bar", AccentPicker())),
             Ui.CardOf(file),
             Ui.Split(Ui.Row(14, Ui.Note("Deskhand " + Program.Version), Credit()), quit));
@@ -402,8 +405,8 @@ public sealed partial class MainWindow : Window
     }
 
     // ---- Shortcuts ----
-    Spot? _rec; string? _recTrouble; (Spot To, Spot From, Combo Keys)? _swap; TextBlock? _recText;
-    void Record(Spot? s) { _rec = s; _recTrouble = null; _swap = null; Input.Paused = s != null; Refresh(); }
+    Owner? _rec; string? _recTrouble; (Owner To, Owner From, Combo Keys)? _swap; TextBlock? _recText;
+    void Record(Owner? s) { _rec = s; _recTrouble = null; _swap = null; Input.Paused = s != null; Refresh(); }
     void StopRecording() { _rec = null; Input.Paused = false; }
     void KeyPressed(object? sender, KeyEventArgs e)
     {
@@ -420,16 +423,81 @@ public sealed partial class MainWindow : Window
     }
     void KeyLetGo(object? sender, KeyEventArgs e) { if (_rec == null) return; e.Handled = true; if (_recText != null) _recText.Text = Combo.Held(e.KeyModifiers) is > 0 and var m ? Combo.Signs(m) : "Press keys"; }
 
+    /// <summary>The keys of one action or layout: shows them, and listens for new ones after a click.</summary>
+    Button KeyButton(Owner s)
+    {
+        var P = Prefs.Now; bool on = _rec == s; var c = Shortcuts.For(s, P); var twin = c is { } x ? Shortcuts.Twin(s, x, P) : null; bool taken = c != null && Input.Taken.Contains(s);
+        var text = Ui.T(on ? "Press keys" : c?.Label ?? "None", 12, FontWeight.Medium, on ? Brushes.White : Ui.B(twin != null || taken ? Ui.Stop : c == null ? Ui.Soft : Ui.Text)); if (on) _recText = text;
+        var b = Ui.Plain(text, "Keys for " + Shortcuts.Name(s, P), () => Record(on ? null : s)); b.Height = 25; b.MinWidth = 46; b.Padding = new(9, 0); b.CornerRadius = new(6); b.Background = on ? Ui.B(Ui.Deep) : Ui.B(Ui.Text, .08);
+        ToolTip.SetTip(b, twin is { } t ? $"“{Shortcuts.Name(t, P)}” has the same keys" : taken ? "Windows or another app has these keys" : "Click to change"); return b;
+    }
+    /// <summary>What there is to say about the keys being chosen, on the card they belong to.</summary>
+    Control? KeyNotice(bool layouts)
+    {
+        var P = Prefs.Now;
+        if (_swap is { } w && w.To.Spot == null == layouts) return Ui.Notice("alert", $"{w.Keys.Label} already belongs to “{Shortcuts.Name(w.From, P)}”.", Ui.Warn, $"Use it for “{Shortcuts.Name(w.To, P)}”", () => { _swap = null; Set(p => { p.Own(w.From, Combo.Cleared); p.Own(w.To, w.Keys); }, true); });
+        return _recTrouble != null && _rec is { } r && r.Spot == null == layouts ? Ui.Notice("alert", _recTrouble, Ui.Warn) : null;
+    }
+    (Layout Layout, int At)? _gone;
+    Control LayoutsCard()
+    {
+        var P = Prefs.Now; var rows = new List<Control>(); static Control Pad(Control c) { c.Margin = new(12, 10); return c; }
+        if (P.Layouts.Count == 0) rows.Add(new Border { Padding = new(16), Child = Ui.Note("Arrange your windows the way you like them, then save them here. One click or shortcut puts them all back.") });
+        if (KeyNotice(true) is { } n) rows.Add(Pad(n));
+        foreach (var l in P.Layouts)
+        {
+            var name = new TextBox { Text = l.Name, MaxLength = 60, FontSize = 13, Width = 250, HorizontalAlignment = HorizontalAlignment.Left }; AutomationProperties.SetName(name, "Name of the layout"); name.TextChanged += (_, _) => { var t = name.Text ?? ""; Set(p => p.Layouts = [.. p.Layouts.Select(x => x.Id == l.Id ? x with { Name = t } : x)]); };
+            var apps = Ui.Note(string.Join(", ", l.Places.Select(p => p.App.Name).Distinct())); apps.TextWrapping = TextWrapping.NoWrap; apps.TextTrimming = TextTrimming.CharacterEllipsis; apps.MaxWidth = 250; apps.HorizontalAlignment = HorizontalAlignment.Left;
+            Button more = null!; more = Ui.Push("More", () =>
+            {
+                var m = new MenuFlyout(); var again = new MenuItem { Header = "Save again with the windows as they are now" }; again.Click += (_, _) => WindowSide.Send("savelayout", l.Id); var x = new MenuItem { Header = "Remove" }; x.Click += (_, _) => Remove(l); m.Items.Add(again); m.Items.Add(x); m.ShowAt(more);
+            }); AutomationProperties.SetName(more, "More for " + l.Name);
+            var use = Ui.Push("Use", () => WindowSide.Send("layout", l.Id)); AutomationProperties.SetName(use, "Use " + l.Name);
+            rows.Add(new Border { Padding = new(12, 9), Child = Ui.Split(Ui.Row(12, LayoutArt(l), Ui.Col(4, name, apps)), Ui.Row(8, KeyButton(new(null, l.Id)), use, more)) });
+        }
+        if (_gone is { } g) rows.Add(Pad(Ui.Notice("info", $"“{g.Layout.Name}” was removed.", Ui.Brand, "Undo", () => { _gone = null; Set(p => { var a = p.Layouts.ToList(); a.Insert(Math.Min(g.At, a.Count), g.Layout); p.Layouts = a; }, true); })));
+        if (WindowSide.Facts.LayoutNote is { } no) rows.Add(Pad(Ui.Notice("alert", no, Ui.Warn)));
+        rows.Add(Ui.Option("Open apps that are closed", "When a layout needs them", P.LayoutsOpen, v => Set(p => p.LayoutsOpen = v)));
+        rows.Add(new Border { Padding = new(12), Child = Ui.Split(Ui.Push("Save the windows as they are now", () => WindowSide.Send("savelayout"), icon: "plus"), Ui.Note("On this desktop, without this window")) });
+        return Ui.CardOf([.. rows]);
+    }
+    internal void Remove(Layout l) { _gone = (l, Prefs.Now.Layouts.FindIndex(x => x.Id == l.Id)); Set(p => p.Layouts = [.. p.Layouts.Where(x => x.Id != l.Id)], true); }
+    /// <summary>A small picture of the screen with the windows of a layout.</summary>
+    static Control LayoutArt(Layout l)
+    {
+        const double w = 84, h = 52; var c = new Canvas { Width = w, Height = h, Background = Ui.B(Ui.Scene), ClipToBounds = true };
+        foreach (var p in l.Places.Where(p => p.Screen == l.Places[0].Screen).Reverse())
+        {
+            var (x, y, pw, ph) = p.Max ? (0, 0, 1, 1) : (p.X, p.Y, p.W, p.H); var b = new Border { Width = Math.Max(10, pw * w - 2), Height = Math.Max(10, ph * h - 2), CornerRadius = new(3), Background = Ui.B(Ui.Card), BorderBrush = Ui.B(Ui.Brand, .75), BorderThickness = new(1), Child = Ui.AppIcon(p.App.Path, 16).Mid() };
+            Canvas.SetLeft(b, x * w + 1); Canvas.SetTop(b, y * h + 1); c.Children.Add(b);
+        }
+        return new Border { CornerRadius = new(6), ClipToBounds = true, Child = c };
+    }
+    /// <summary>Looks for a new version, only when asked.</summary>
+    Control UpdateCard()
+    {
+        var r = Updater.New; ProgressBar Bar(bool known) => new() { Width = 180, IsIndeterminate = !known && !Program.Headless, Value = Updater.Part, Maximum = 1, Foreground = Ui.B(Ui.Brand) }; string size = r == null ? "" : $"{r.Size / 1e6:0} MB";
+        return Ui.CardOf(Updater.Now switch
+        {
+            Updater.Step.Looking => Ui.Line2("Looking for a new version…", null, Bar(false)),
+            Updater.Step.Newest => Ui.Line2("You have the newest version", "Deskhand " + Program.Version, Ui.Push("Check again", () => _ = Updater.Look())),
+            Updater.Step.Found => Ui.Line2($"Deskhand {r!.Version} is ready", $"You have {Program.Version}. The download is {size}", Ui.Row(10, Ui.Push("What's new", () => Launch(r.Page)), Ui.Push("Update now", () => _ = Updater.Get(), true))),
+            Updater.Step.Loading => Ui.Line2($"Downloading Deskhand {r!.Version}…", null, _part = Bar(true)),
+            Updater.Step.Placing => Ui.Line2($"Installing Deskhand {r!.Version}…", "Deskhand closes and opens again by itself", Bar(false)),
+            Updater.Step.Failed => Ui.Line2("That didn't work", Updater.Trouble, r == null ? Ui.Push("Try again", () => _ = Updater.Look()) : Ui.Row(10, Ui.Push("Open the download page", () => Launch(r.Page)), Ui.Push("Try again", () => _ = Updater.Get()))),
+            _ => Ui.Line2("Updates", "Deskhand only looks when you click", Ui.Push("Check for updates", () => _ = Updater.Look())),
+        });
+    }
+    ProgressBar? _part;
+    void Updated() => Dispatcher.UIThread.Post(() => { if (_page != "General") return; if (Updater.Now == Updater.Step.Loading && _part != null && TopLevel.GetTopLevel(_part) != null) _part.Value = Updater.Part; else Refresh(); });
+
     Control KeysCard(DeskScene desk)
     {
         var P = Prefs.Now; var keys = new Grid { ColumnDefinitions = new("*,8,*"), Margin = new(8, 0, 8, 10) }; int i = 0; _recText = null;
         foreach (var k in Shortcuts.All)
         {
             if (i % 2 == 0) keys.RowDefinitions.Add(new(GridLength.Auto));
-            var s = k.Spot; bool on = _rec == s; var c = Shortcuts.For(s, P); var twin = c is { } x ? Shortcuts.Twin(s, x, P) : null; bool taken = c != null && Input.Taken.Contains(s);
-            var text = Ui.T(on ? "Press keys" : c?.Label ?? "None", 12, FontWeight.Medium, on ? Brushes.White : Ui.B(twin != null || taken ? Ui.Stop : c == null ? Ui.Soft : Ui.Text)); if (on) _recText = text;
-            var b = Ui.Plain(text, "Keys for " + s.Label(), () => Record(on ? null : s)); b.Height = 25; b.MinWidth = 46; b.Padding = new(9, 0); b.CornerRadius = new(6); b.Background = on ? Ui.B(Ui.Deep) : Ui.B(Ui.Text, .08);
-            ToolTip.SetTip(b, twin is { } t ? $"“{t.Label()}” has the same keys" : taken ? "Windows or another app has these keys" : "Click to change");
+            var s = k.Spot; bool on = _rec == s; var b = KeyButton(s);
             var right = Ui.Row(4);
             if (P.Keys.ContainsKey(s) && !on) { var back = Ui.Plain(Ui.Icon("back", 13, Ui.B(Ui.Soft), 2.4), "Reset " + s.Label(), () => { Record(null); Set(p => p.Own(s, null), true); }); back.Width = back.Height = 24; ToolTip.SetTip(back, "Back to the original keys"); right.Children.Add(back); }
             right.Children.Add(b);
@@ -446,8 +514,7 @@ public sealed partial class MainWindow : Window
         }
         var reset = Ui.Push("Reset all shortcuts", () => { Record(null); Set(p => { p.Keys = []; p.Lead = Shortcuts.FirstLead; }, true); }); reset.Height = 28; reset.IsEnabled = P.Keys.Count > 0 || P.Lead != Shortcuts.FirstLead; reset.Opacity = reset.IsEnabled ? 1 : .45;
         var top = Ui.Col(0, Ui.Option("Keyboard shortcuts", "Click the keys of an action, then press new ones", P.HotkeysOn, v => Set(p => p.HotkeysOn = v)));
-        if (_swap is { } w) top.Children.Add(Pad(Ui.Notice("alert", $"{w.Keys.Label} already belongs to “{w.From.Label()}”.", Ui.Warn, $"Use it for “{w.To.Label()}”", () => { _swap = null; Set(p => { p.Own(w.From, Combo.Cleared); p.Own(w.To, w.Keys); }, true); })));
-        else if (_recTrouble != null) top.Children.Add(Pad(Ui.Notice("alert", _recTrouble, Ui.Warn)));
+        if (KeyNotice(false) is { } n) top.Children.Add(Pad(n));
         top.Children.Add(keys);
         return Ui.CardOf(top, Ui.Line2("Start every shortcut with", "Two or three keys. Shortcuts you changed yourself stay as they are", lead), new Border { Padding = new(16, 9), Child = Ui.Split(Ui.Note("While choosing: Backspace removes the keys, Esc keeps the old ones"), reset) });
         static Control Pad(Control c) { c.Margin = new(8, 0, 8, 10); return c; }

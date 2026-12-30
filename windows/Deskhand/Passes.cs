@@ -38,7 +38,7 @@ public static class Passes
         _t?.Stop(); _t = null; var all = Prefs.Now.Passes;
         foreach (var k in _uses.Keys.Where(k => !all.Any(p => p.Id == k)).ToList()) { _uses.Remove(k); _seen.Remove(k); }
         if (all.Count == 0) return;
-        var next = all.Any(p => p.Links != null) ? TimeSpan.FromMilliseconds(500) : all.Any(p => p.Opens != null) ? TimeSpan.FromSeconds(1) : all.Min(p => p.Until!.Value) - DateTime.UtcNow;
+        var next = all.Any(p => p.Links != null) ? TimeSpan.FromMilliseconds(150) : all.Any(p => p.Opens != null) ? TimeSpan.FromSeconds(1) : all.Min(p => p.Until!.Value) - DateTime.UtcNow;
         _t = new() { Interval = TimeSpan.FromMilliseconds(Math.Clamp(next.TotalMilliseconds, 50, 3_600_000)) }; _t.Tick += (_, _) => _ = Look(); _t.Start();
     }
     static async Task Look()
@@ -111,6 +111,7 @@ public static class Backup
     static Prefs Tidy(Prefs p)
     {
         p.Gap = double.IsFinite(p.Gap) ? Math.Clamp(p.Gap, 0, 24) : 6; p.Passes = []; p.AskKnown = []; p.Welcomed = true; p.AwakeMinutes = Math.Clamp(p.AwakeMinutes, 0, 1440);
+        p.Layouts = [.. (p.Layouts ?? []).Where(l => l is { Sound: true })]; p.AwakeApps ??= [];
         if (!Shortcuts.GoodLead(p.Lead)) p.Lead = Shortcuts.FirstLead; if (Accent.Read(p.Accent) == null) p.Accent = Accent.First;
         p.Buttons = [.. p.Buttons.DistinctBy(b => b.Id)];
         foreach (var l in new[] { p.Blocked, p.SnapSkips, p.BarSkips }) l.RemoveAll(a => a is not { Path.Length: > 0, Name: not null });

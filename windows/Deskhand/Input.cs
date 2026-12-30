@@ -6,14 +6,14 @@ namespace Deskhand;
 static unsafe class Input
 {
     static nint _hwnd, _hook; static Thread? _thread;
-    static readonly Win.Proc Proc = WndProc; static readonly Win.HookProc Hook = Mouse; static readonly Win.EventProc Front = (_, ev, _, _, _, _, _) => { SeamDrag.Changed(); try { if (ev == 3) SetKeys(); } catch (Exception e) { Program.Log("Shortcuts: " + e.Message); } }; // kept here so they are never collected
+    static readonly Win.Proc Proc = WndProc; static readonly Win.HookProc Hook = Mouse; static readonly Win.EventProc Front = (_, ev, _, _, _, _, _) => { SeamDrag.Changed(); try { if (ev == 3) { SetKeys(); AwakeApps.Front(); } } catch (Exception e) { Program.Log("Shortcuts: " + e.Message); } }; // kept here so they are never collected
     static readonly Dictionary<nint, Pad?> Pads = [];
     static SwipeTracker? _swipe; static nint _target; static long _quietUntil, _lastFrame;
     public static bool HasTouchpad { get; private set; }
     /// <summary>Shortcuts Windows would not hand over, because something else has them.</summary>
-    public static HashSet<Spot> Taken { get; private set; } = [];
+    public static HashSet<Owner> Taken { get; private set; } = [];
     public static event Action? TakenChanged;
-    public static void HeardTaken(HashSet<Spot> t) { if (!t.SetEquals(Taken)) { Taken = t; TakenChanged?.Invoke(); } }
+    public static void HeardTaken(HashSet<Owner> t) { if (!t.SetEquals(Taken)) { Taken = t; TakenChanged?.Invoke(); } }
     static volatile bool _paused;
     /// <summary>On while new keys are being chosen, so pressing them doesn't move a window.</summary>
     public static bool Paused { get => _paused; set { if (_paused == value) return; _paused = value; if (Program.Window) WindowSide.Send("paused", value ? "1" : "0"); else if (_thread != null) Win.PostMessageW(_hwnd, Win.WM_APP, 0, 0); } }
@@ -52,27 +52,27 @@ static unsafe class Input
         try
         {
             if (m == Win.WM_INPUT) Raw(l);
-            else if (m == Win.WM_HOTKEY && w >= 0 && w < Shortcuts.All.Length) Mover.Do(Shortcuts.All[w].Spot);
+            else if (m == Win.WM_HOTKEY && w >= 0 && w < _owners.Length) { if (_owners[w].Spot is { } spot) Mover.Do(spot); else Layouts.Put(_owners[w].Layout!); }
             else if (m == Win.WM_APP) SetKeys();
         }
         catch (Exception e) { Program.Log("Input: " + e.Message); }
         return Win.DefWindowProcW(h, m, w, l);
     }
 
-    static Combo?[] _keys = new Combo?[Shortcuts.All.Length];
+    static Owner[] _owners = []; static Combo?[] _keys = [];
     static void SetKeys()
     {
         var p = Prefs.Now;
         // An app that is left alone gets its keys back while it is in front.
         bool want = p.SnapOn && p.HotkeysOn && !_paused && !Mover.Skips(Win.GetForegroundWindow());
-        var next = Shortcuts.All.Select(k => want ? Shortcuts.For(k.Spot, p) : null).ToArray();
-        if (next.SequenceEqual(_keys)) return;
+        var owners = Shortcuts.Owners(p).ToArray(); var next = owners.Select(o => want ? Shortcuts.For(o, p) : null).ToArray();
+        if (next.SequenceEqual(_keys) && owners.SequenceEqual(_owners)) return;
         for (int i = 0; i < _keys.Length; i++) if (_keys[i] != null) Win.UnregisterHotKey(_hwnd, i);
         // On many keyboards Ctrl+Alt with a letter types a symbol (€, @), so there the letters Deskhand comes with are left out. The user's own choice counts.
-        bool letters = ((int)Win.GetKeyboardLayout(0) & 0x3FF) == 9; var taken = new HashSet<Spot>();
+        bool letters = ((int)Win.GetKeyboardLayout(0) & 0x3FF) == 9; var taken = new HashSet<Owner>();
         for (int i = 0; i < next.Length; i++)
-            if (next[i] is { } c && (c.Key is >= 'A' and <= 'Z' && (c.Mods & 3) == 3 && !letters && !p.Keys.ContainsKey(Shortcuts.All[i].Spot) || !Win.RegisterHotKey(_hwnd, i, 0x4000u | c.Mods, c.Key))) taken.Add(Shortcuts.All[i].Spot);
-        _keys = next;
+            if (next[i] is { } c && (c.Key is >= 'A' and <= 'Z' && (c.Mods & 3) == 3 && !letters && owners[i].Spot is { } own && !p.Keys.ContainsKey(own) || !Win.RegisterHotKey(_hwnd, i, 0x4000u | c.Mods, c.Key))) taken.Add(owners[i]);
+        _keys = next; _owners = owners;
         if (want && !taken.SetEquals(Taken)) { Taken = taken; TakenChanged?.Invoke(); }
     }
 

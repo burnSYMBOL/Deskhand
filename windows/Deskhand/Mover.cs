@@ -87,6 +87,23 @@ static class Mover
         }
         if (Before.Count > 400) { Before.Clear(); Placed.Clear(); }
     }
+    /// <summary>Puts a window exactly there, for a saved layout, and waits for it. "Put back" still knows where it was.</summary>
+    internal static void Fit(nint h, Box goal, bool max)
+    {
+        using var done = new ManualResetEventSlim();
+        Work.Add(() =>
+        {
+            try
+            {
+                if (Win.IsZoomed(h) && max && Win.Monitor(Win.MonitorFromWindow(h, 2)).Work.Has((goal.Left + goal.Right) / 2, (goal.Top + goal.Bottom) / 2)) return;
+                if (Win.IsZoomed(h) || Win.IsIconic(h)) { Win.ShowWindow(h, 9); Thread.Sleep(40); if (Win.IsZoomed(h)) { Win.ShowWindow(h, 9); Thread.Sleep(40); } } // one put away while maximized comes back that way first
+                Remember(h); if (max) { var u = Win.Monitor(Win.MonitorFromPoint(new() { X = (goal.Left + goal.Right) / 2, Y = (goal.Top + goal.Bottom) / 2 }, 2)).Work; Put(h, new(u.Left + u.Width / 8, u.Top + u.Height / 8, u.Right - u.Width / 8, u.Bottom - u.Height / 8)); Win.ShowWindow(h, 3); return; }
+                Put(h, goal); Placed[h] = Win.Frame(h);
+            }
+            finally { try { done.Set(); } catch (ObjectDisposedException) { } }
+        });
+        done.Wait(3000);
+    }
     static Box Raw(nint h) { Win.GetWindowRect(h, out var r); return r; }
     static void Remember(nint h)
     {
@@ -111,12 +128,12 @@ static class Mover
     static List<nint> Monitors() { var l = new List<nint>(); Win.EnumDisplayMonitors(0, 0, (m, _, _, _) => { l.Add(m); return true; }, 0); return l; }
 
     /// <summary>Windows you could switch to, front to back.</summary>
-    public static List<nint> Open()
+    public static List<nint> Open(bool small = false)
     {
         var l = new List<nint>();
         Win.EnumWindows((h, _) =>
         {
-            if (Movable(h) && !Win.IsIconic(h) && Win.GetWindow(h, 4) == 0 && (Win.GetWindowLong(h, -20) & 0x80) == 0 && Win.Title(h) != "" && !(Win.DwmGetWindowAttribute(h, 14, out int hidden, 4) == 0 && hidden != 0) && Win.Pid(h) != Environment.ProcessId) l.Add(h);
+            if (Movable(h) && (small || !Win.IsIconic(h)) && Win.GetWindow(h, 4) == 0 && (Win.GetWindowLong(h, -20) & 0x80) == 0 && Win.Title(h) != "" && !(Win.DwmGetWindowAttribute(h, 14, out int hidden, 4) == 0 && hidden != 0) && Win.Pid(h) != Environment.ProcessId) l.Add(h);
             return true;
         }, 0);
         return l;

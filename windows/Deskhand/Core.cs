@@ -152,6 +152,11 @@ public sealed class Prefs
     /// <summary>For how long to keep awake, 0 until it is turned off. Whether it is on is not a setting: it is off whenever Deskhand starts.</summary>
     public int AwakeMinutes { get; set; }
     public bool AwakeScreen { get; set; } = true;
+    /// <summary>Awake while one of these is open.</summary>
+    public List<AppRef> AwakeApps { get; set; } = [];
+    /// <summary>Saved places of windows. Also replaced as a whole, never changed in place.</summary>
+    public List<Layout> Layouts { get; set; } = [];
+    public bool LayoutsOpen { get; set; } = true; // open apps that are closed
     public bool NetOn { get; set; } = true;
     public bool NetNames { get; set; } = true;
     public bool NetList { get; set; }
@@ -180,7 +185,11 @@ public sealed class Prefs
     public static string? File { get; set; } = System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Deskhand", "settings.json");
     static readonly JsonSerializerOptions Json = new() { WriteIndented = true, Converters = { new JsonStringEnumConverter() } };
 
-    public void Own(Spot s, Combo? c) { var k = new Dictionary<Spot, Combo>(Keys); if (c is { } v) k[s] = v; else k.Remove(s); Keys = k; }
+    public void Own(Owner o, Combo? c)
+    {
+        if (o.Spot is not { } s) { Layouts = [.. Layouts.Select(l => l.Id == o.Layout ? l with { Keys = c is { Empty: false } ? c : null } : l)]; return; }
+        var k = new Dictionary<Spot, Combo>(Keys); if (c is { } v) k[s] = v; else k.Remove(s); Keys = k;
+    }
     public static bool Lists(List<AppRef> list, string? exe) => exe != null && list.Count > 0 && list.Any(a => a.Id == exe.ToLowerInvariant());
 
     static readonly JsonSerializerOptions OneLine = new(Json) { WriteIndented = false };

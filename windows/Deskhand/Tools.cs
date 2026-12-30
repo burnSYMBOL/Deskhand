@@ -13,12 +13,13 @@ public sealed partial class MainWindow
     Control AwakePage()
     {
         var f = WindowSide.Facts; int now = Prefs.Now.AwakeMinutes; var list = Awake.Choices.Prepend(0).ToList(); if (!list.Contains(now)) list.Add(now);
-        var state = Ui.Row(18, Ui.Icon("cup", 40, Ui.B(f.Awake ? Ui.Brand : Ui.Soft), 1.4), Ui.Col(3, Ui.T(f.Awake ? "Staying awake" : "Sleeping as usual", 17, FontWeight.SemiBold), Ui.T(!f.Awake ? "Off whenever Deskhand starts" : f.AwakeUntil is { } u ? $"Until {u.ToLocalTime():t}" : "Until you turn it off", 13, c: Ui.B(Ui.Soft))));
-        var go = f.Awake ? Ui.Push("Turn off", () => WindowSide.Send("awake", "-1")) : Ui.Push("Keep awake", () => WindowSide.Send("awake", Prefs.Now.AwakeMinutes.ToString()), true);
+        var state = Ui.Row(18, Ui.Icon("cup", 40, Ui.B(f.AnyAwake ? Ui.Brand : Ui.Soft), 1.4), Ui.Col(3, Ui.T(f.AnyAwake ? "Staying awake" : "Sleeping as usual", 17, FontWeight.SemiBold), Ui.T(!f.AnyAwake ? "Off whenever Deskhand starts" : Awake.Why(f.Awake, f.AwakeUntil, f.AwakeApps), 13, c: Ui.B(Ui.Soft))));
+        var go = f.AnyAwake ? Ui.Push("Turn off", () => WindowSide.Send("awake", "-1")) : Ui.Push("Keep awake", () => WindowSide.Send("awake", Prefs.Now.AwakeMinutes.ToString()), true);
         return Ui.Col(16, Head("Keep awake", "Stops the PC from falling asleep, for as long as you like."),
             Ui.Box(new Border { Padding = new(20, 18), Child = Ui.Split(state, go) }),
             Ui.CardOf(Ui.Line2("For how long", null, Ui.Pick("For how long", [.. list.Select(Awake.Label)], list.IndexOf(now), i => { Set(p => p.AwakeMinutes = list[i]); if (WindowSide.Facts.Awake) WindowSide.Send("awake", list[i].ToString()); })),
                 Ui.Option("Keep the screen on too", null, Prefs.Now.AwakeScreen, v => Set(p => p.AwakeScreen = v))),
+            Ui.T("Stay awake while these are open", 13, FontWeight.SemiBold), AppList(Prefs.Now.AwakeApps, (p, l) => p.AwakeApps = l, "Add an app such as Blender, HandBrake or Unity, and the PC stays awake until you close it."),
             Ui.Note("Also in the menu of Deskhand's icon by the clock. Closing the lid of a laptop still puts it to sleep."));
     }
 
