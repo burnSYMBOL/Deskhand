@@ -67,7 +67,7 @@ The log marks apps that are new, have no known maker, or were reached from outsi
 | 🖱️ Normal wheel direction for a mouse, natural for the trackpad | ✅ | ✅ |
 | 🌊 Smooth scrolling | ✅ | ✅ |
 | ☕ Keep awake, for as long as you say | ✅ | ✅ |
-| 📊 What has been using your battery | ✅ | ✅ |
+| 📊 What has been using your battery (off until you switch it on) | ✅ | ✅ |
 | 🪫 Battery percentage in the menu bar | ✅ | |
 | ⚡ Startup items, processes and services | ✅ | ✅ |
 | 💾 Save and restore every setting | ✅ | ✅ |
@@ -130,7 +130,7 @@ macOS only lets apps move windows and read selected text with that permission. W
 - **Windows:** it passes its automatic checks, but nobody has run it on a real PC yet. Please [report](../../issues) anything odd.
 - **Battery use:** off until you turn it on, so nothing is recorded before. Deskhand can only tell what happened since it started keeping track. On a Mac it shows the energy macOS counts for each app's work, with the screen and macOS itself as "the rest". Windows doesn't tell apps that, so there it goes by how much work each program gave the processor.
 - **Charge limit below 80%:** needs a small helper that hasn't been tried on a real Mac. From 80% up, macOS's own limit does the work.
-- **Blocking on the Mac:** can't stop programs that run as the system itself.
+- **Blocking on the Mac:** can't stop programs that run as the system itself. If you allow an app a set number of connections, a couple more can occasionally slip through.
 - **Ask first:** only holds new apps back while Deskhand is open. An app's first try fails, so it may need a second one. On Windows it asks for permission each time Deskhand starts, and an app's first moment online could slip through.
 - **Log:** very short connections can be missed or listed without an address.
 
