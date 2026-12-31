@@ -60,10 +60,13 @@ final class HotKeys: ObservableObject {
     static func label(_ s: Spot) -> String? { combo(s, Store.shared.now)?.label }
     /// Another action with the same keys.
     static func twin(_ o: String, _ c: Combo, _ p: Prefs) -> String? { owners(p).first { $0 != o && combo($0, p) == c } }
-    /// Everything that can have keys: the places for windows, and the user's layouts.
-    static func owners(_ p: Prefs) -> [String] { all.map(\.spot.rawValue) + p.layouts.map(\.key) }
-    static func name(_ o: String, _ p: Prefs) -> String { Spot(rawValue: o)?.label ?? p.layouts.first { $0.key == o }?.name ?? "" }
-    static func act(_ o: String) { if let s = Spot(rawValue: o) { Snapper.shared.act(s) } else { Layouts.shared.put(String(o.dropFirst(Layout.prefix.count))) } }
+    /// Everything that can have keys: the places for windows, the user's layouts and the extra bright screen.
+    static func owners(_ p: Prefs) -> [String] { all.map(\.spot.rawValue) + p.layouts.map(\.key) + [bright] }
+    static let bright = "bright"
+    /// Whether the action is one of the places for windows.
+    static func isSpot(_ o: String) -> Bool { Spot(rawValue: o) != nil }
+    static func name(_ o: String, _ p: Prefs) -> String { o == bright ? "Extra bright" : Spot(rawValue: o)?.label ?? p.layouts.first { $0.key == o }?.name ?? "" }
+    static func act(_ o: String) { if o == bright { if Bright.possible { Store.shared.p.brightOn.toggle() } } else if let s = Spot(rawValue: o) { Snapper.shared.act(s) } else { Layouts.shared.put(String(o.dropFirst(Layout.prefix.count))) } }
     /// The keys that start every shortcut: two or three, and not only Shift.
     static func goodLead(_ m: Int) -> Bool { (2...3).contains(Combo.order.filter { m & $0.mask != 0 }.count) }
 
@@ -106,7 +109,7 @@ final class HotKeys: ObservableObject {
         refs = []; var no: [String] = []
         defer { if taken != no { taken = no; Side.shared.tell() } }
         let p = Store.shared.now
-        guard p.snapOn, p.hotkeysOn, AX.trusted, !paused, !away else { return }
+        let windows = p.snapOn && p.hotkeysOn && AX.trusted && !away; guard !paused, windows || Self.combo(Self.bright, p) != nil else { return }
         if !installed {
             installed = true
             var t = EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyPressed))
@@ -119,7 +122,7 @@ final class HotKeys: ObservableObject {
         }
         owners = Self.owners(p)
         for (i, o) in owners.enumerated() {
-            guard let c = Self.combo(o, p) else { continue }
+            guard windows || o == Self.bright, let c = Self.combo(o, p) else { continue }
             var ref: EventHotKeyRef?
             let r = RegisterEventHotKey(UInt32(c.code), UInt32(c.mods), EventHotKeyID(signature: 0x4448_4E44, id: UInt32(i)), GetEventDispatcherTarget(), 0, &ref)
             if r == noErr, let ref { refs.append(ref) } else { no.append(o) }

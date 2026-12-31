@@ -84,6 +84,7 @@ The log marks apps that are new, have no known maker, or were reached from outsi
 | 🧹 Uninstall apps with the files they left elsewhere | ✅ | |
 | ⬛ Black menu bar that hides the notch | ✅ | |
 | 📅 Calendar in the menu bar | ✅ | |
+| ☀️ Extra bright: everything uses the light an XDR screen keeps for HDR video (off until you switch it on) | ✅ | |
 | 🔋 Stop charging at 80%, or where you like, and go to 100% just once when you need it | ✅ | |
 
 <img src="docs/line.svg" alt="" width="100%">
@@ -138,6 +139,7 @@ macOS only lets apps move windows and read selected text with that permission. W
 - **Windows:** it passes its automatic checks, but nobody has run it on a real PC yet. Please [report](../../issues) anything odd.
 - **Battery use:** off until you turn it on, so nothing is recorded before. Deskhand can only tell what happened since it started keeping track. On a Mac it shows the energy macOS counts for each app's work, with the screen and macOS itself as "the rest". Windows doesn't tell apps that, so there it goes by how much work each program gave the processor.
 - **Charge limit below 80%:** needs a small helper that hasn't been tried on a real Mac. From 80% up, macOS's own limit does the work.
+- **Extra bright:** needs an XDR screen, such as in a 14 or 16-inch MacBook Pro with Apple silicon. It was tried on one of those, but not on Apple's separate XDR displays. A white page gets about twice as bright, going by the screen's power use. That also uses more battery.
 - **Blocking on the Mac:** can't stop programs that run as the system itself.
 - **A set number of connections:** exact on the Mac. A web page often opens more than one, so 6 connections can mean fewer than 6 pages. On Windows the connection that goes over the limit can start before it is cut.
 - **Updates:** on a Mac an update must carry the same signature as the app you have. The Windows file has no signature, so there Deskhand compares it with the fingerprint GitHub shows.

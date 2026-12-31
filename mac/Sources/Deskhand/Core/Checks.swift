@@ -92,6 +92,14 @@ enum Checks {
             a.stop(); ok(!a.now.any && !held(), "turning it off counts for the open apps too"); a.apps(); ok(!a.now.any, "and lasts while they stay open"); open = [("b", nil)]; a.apps(); open.append(("u", nil)); a.apps(); ok(a.now.apps == ["Unity"], "until one is opened again")
             open = []; a.apps(); ok(!a.now.any && !held(), "it may sleep once they are closed"); a.start(0); open = [("b", nil)]; a.apps(); open = []; a.apps(); ok(a.now.on && held(), "what the user turned on stays"); a.stop()
         }
+        do { // extra bright
+            ok(Bright.able(builtIn: true, name: "Built-in Retina Display", range: 16) && !Bright.able(builtIn: true, name: "Built-in Retina Display", range: 2) && Bright.able(builtIn: false, name: "Pro Display XDR", range: 3.2) && !Bright.able(builtIn: false, name: "LG HDR 4K", range: 5), "only for XDR screens")
+            ok(Bright.lift(1.6, range: 1) == 1 && Bright.lift(1.6, range: 3.2) == 1.6 && abs(Bright.lift(1.6, range: 2) - 1.37) < 0.01 && Bright.lift(9, range: 16) == 1.6 && Bright.lift(1.2, range: 16) == 1.2, "never brighter than the screen can show")
+            let line = (0..<256).map { Float($0) / 255 }, t = [line, line, line], up = t.map { $0.map { $0 * 1.5 } }, cutOff = up.map { $0.map { min($0, 1) } }
+            ok(Bright.same(up, t, 1.5) && Bright.same(cutOff, t, 1.5) && !Bright.same(t, t, 1.5) && Bright.same(t, t, 1), "knows its own color table")
+            var b = Prefs(); ok(!b.brightOn, "off unless wanted"); b.brightLevel = 50; ok(Backup.tidy(b).brightLevel == 1.6, "a file can't ask for more")
+            b.keys[HotKeys.bright] = Combo(code: 11, mods: 0x1800); ok(HotKeys.combo(HotKeys.bright, b) != nil && HotKeys.combo(HotKeys.bright, Prefs()) == nil && HotKeys.name(HotKeys.bright, b) == "Extra bright" && !HotKeys.isSpot(HotKeys.bright), "it can have a shortcut of its own")
+        }
         // Layouts
         let lu = CGRect(x: 0, y: 25, width: 1728, height: 1050), lf = CGRect(x: 300, y: 80, width: 701, height: 503); ok(Layout.frame(Layout.part(of: lf, in: lu), in: lu) == lf, "a saved window comes back to the same point")
         let l2 = CGRect(x: 1728, y: -200, width: 1280, height: 700), lh = Layout.frame(CGRect(x: 0.5, y: 0, width: 0.5, height: 1), in: l2); ok(lh == CGRect(x: 2368, y: -200, width: 640, height: 700), "a half is a half on another screen")

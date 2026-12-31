@@ -52,6 +52,32 @@ struct MenuBarPage: View {
 
 // MARK: Keep awake
 
+struct BrightPage: View {
+    @ObservedObject var store = Store.shared
+    private let can = Shots.on || Bright.possible
+    var body: some View {
+        FeaturePage(page: .bright) {
+            if !can { Notice(symbol: "sun.max", text: "This needs an XDR screen, like the one in a 14 or 16-inch MacBook Pro with Apple silicon. No screen here has that extra light.") }
+            Card {
+                Row(title: "How bright", note: "A whole white page gets about twice as bright. Smaller bright spots can get more") {
+                    HStack(spacing: 8) {
+                        Image(systemName: "sun.min").foregroundStyle(.secondary)
+                        Slider(value: $store.p.brightLevel, in: Bright.least...Bright.most) { Text("How bright") }.labelsHidden().frame(width: 220).tint(.brand)
+                        Image(systemName: "sun.max.fill").foregroundStyle(.secondary)
+                    }
+                }
+                if Shots.on || Charge.hasBattery { Rule(); Switch("Also on battery", "The screen can use about twice the power, so a charge doesn't last as long", $store.p.brightBattery) }
+                Rule()
+                Row(title: "Shortcut", note: "Turns it on or off from any app") { KeyButton(owner: HotKeys.bright) }
+                KeyNotice(mine: { $0 == HotKeys.bright }).padding(.horizontal, 12).padding(.bottom, 10)
+            }
+            Text("While it is on, the brightness goes all the way up and no longer drops in dim light. Your own brightness comes back when you turn it off. If the screen gets hot, macOS lowers the light by itself.").font(.system(size: 12.5)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+        }
+        .onDisappear { KeyRecorder.shared.leave() }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didResignActiveNotification)) { _ in KeyRecorder.shared.stop() }
+    }
+}
+
 struct AwakePage: View {
     @ObservedObject var store = Store.shared
     @ObservedObject var side = WindowSide.shared

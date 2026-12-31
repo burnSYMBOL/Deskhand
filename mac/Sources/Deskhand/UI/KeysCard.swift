@@ -6,13 +6,13 @@ struct KeysCard: View {
     @Binding var over: Spot?
     @ObservedObject var store = Store.shared
     @ObservedObject var rec = KeyRecorder.shared
-    private var changed: Bool { store.p.keys.keys.contains { !$0.hasPrefix(Layout.prefix) } || store.p.lead != HotKeys.firstLead }
+    private var changed: Bool { store.p.keys.keys.contains(where: HotKeys.isSpot) || store.p.lead != HotKeys.firstLead }
 
     var body: some View {
         Card {
             Switch("Keyboard shortcuts", "Click the keys of an action, then press new ones", $store.p.hotkeysOn)
             VStack(alignment: .leading, spacing: 10) {
-                KeyNotice(mine: { !$0.hasPrefix(Layout.prefix) })
+                KeyNotice(mine: HotKeys.isSpot)
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 236), spacing: 6)], spacing: 4) { ForEach(HotKeys.all, id: \.spot) { row($0.spot) } }
             }
             .padding(.horizontal, 8).padding(.bottom, 10)
@@ -33,7 +33,7 @@ struct KeysCard: View {
             HStack {
                 Text("While choosing: ⌫ removes the keys, esc keeps the old ones").font(.system(size: 12)).foregroundStyle(.secondary)
                 Spacer()
-                Button("Reset all shortcuts") { rec.leave(); var p = store.p; p.keys = p.keys.filter { $0.key.hasPrefix(Layout.prefix) }; p.lead = HotKeys.firstLead; store.p = p }.controlSize(.small).disabled(!changed)
+                Button("Reset all shortcuts") { rec.leave(); var p = store.p; p.keys = p.keys.filter { !HotKeys.isSpot($0.key) }; p.lead = HotKeys.firstLead; store.p = p }.controlSize(.small).disabled(!changed)
             }.padding(.horizontal, 16).padding(.vertical, 10)
         }
         .onDisappear { rec.leave() }

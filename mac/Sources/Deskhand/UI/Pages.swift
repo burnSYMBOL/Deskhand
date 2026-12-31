@@ -18,6 +18,7 @@ struct RootView: View {
                     case .quit: QuitPage()
                     case .internet: InternetPage()
                     case .menubar: MenuBarPage()
+                    case .bright: BrightPage()
                     case .awake: AwakePage()
                     case .battery: BatteryPage()
                     case .uninstall: UninstallPage()

@@ -9,6 +9,21 @@ enum LiveChecks {
         let end = Date().addingTimeInterval(s)
         while Date() < end { if let e = NSApp.nextEvent(matching: .any, until: end, inMode: .default, dequeue: true) { NSApp.sendEvent(e) } }
     }
+    /// Lights the real screen up for about 20 seconds. Run a power meter beside it to see that more light really comes out.
+    private static func brightCheck(follow: Bool) {
+        guard Bright.possible else { print("no XDR screen"); exit(2) }
+        let id = NSScreen.screens.first(where: Bright.able)!.id, b = Bright.shared, was = Bright.Panel.brightness(id) ?? 0, auto = Bright.Panel.auto(id) ?? false
+        func table() -> Float { var r = [CGGammaValue](repeating: 0, count: 256), g = r, l = r, n: UInt32 = 0; CGGetDisplayTransferByTable(id, 256, &r, &g, &l, &n); return r[128] }
+        let normal = table(), white = NSWindow(contentRect: NSScreen.main!.frame, styleMask: .borderless, backing: .buffered, defer: false); white.level = .statusBar; white.backgroundColor = .white; white.isReleasedWhenClosed = false; white.orderFrontRegardless()
+        Bright.Panel.setAuto(id, follow); wait(0.5); let could = follow && Bright.Panel.auto(id) == true
+        print("    before", was, "auto", auto, "table", normal); var p = Prefs(); p.brightOn = true; Store.shared.p = p; b.update(); print("bright"); wait(6)
+        ok(b.on && abs((b.level[id] ?? 0) - 1.6) < 0.001 && abs(table() - normal * 1.6) < 0.004, "the colors are lifted: \(b.level[id] ?? 0)"); ok(Bright.Panel.brightness(id) ?? 0 > 0.98, "the brightness is all the way up"); if could { ok(Bright.Panel.auto(id) == false, "and doesn't follow the light in the room") }
+        CGDisplayRestoreColorSyncSettings(); wait(0.3); NotificationCenter.default.post(name: NSApplication.didChangeScreenParametersNotification, object: NSApp); wait(0.3); ok(abs(table() - normal * 1.6) < 0.004, "it comes back when macOS starts over with the colors")
+        let use = { () -> Double in var r = rusage(); getrusage(RUSAGE_SELF, &r); return Double(r.ru_utime.tv_sec + r.ru_stime.tv_sec) + Double(r.ru_utime.tv_usec + r.ru_stime.tv_usec) / 1e6 }; let u = use(); wait(6); print("    processor time in 6 s:", use() - u)
+        p.brightLevel = 1.2; Store.shared.p = p; b.update(); wait(0.5); ok(abs(table() - normal * 1.2) < 0.004, "the slider changes it"); p.brightOn = false; Store.shared.p = p; b.update(); print("normal"); wait(3)
+        ok(!b.on && abs(table() - normal) < 0.004 && (could ? Bright.Panel.brightness(id) ?? 1 < 0.98 : abs((Bright.Panel.brightness(id) ?? 0) - was) < 0.02), "everything is as before: \(table()), \(Bright.Panel.brightness(id) ?? 0)"); if could { ok(Bright.Panel.auto(id) == true, "also following the light in the room") }
+        ok(Store.defaults.object(forKey: Bright.Panel.key) == nil, "nothing is left to put back"); Bright.Panel.setAuto(id, auto); Bright.Panel.set(id, was); white.orderOut(nil)
+    }
     static func ok(_ c: Bool, _ w: String) { print(c ? "  ok    " : "  FAILED", w); if !c { bad += 1 } }
     static func said(_ s: String) -> Int { (try? String(contentsOfFile: log, encoding: .utf8))?.components(separatedBy: "\n").filter { $0.hasPrefix(s) }.count ?? 0 }
     static func lines(_ s: String) -> [String] { (try? String(contentsOfFile: log, encoding: .utf8))?.components(separatedBy: "\n").filter { $0.hasPrefix(s) } ?? [] }
@@ -55,6 +70,7 @@ enum LiveChecks {
         if what == "pass" { passCheck(a[3], a[4], a.count > 5 ? a[5] : "links"); exit(bad == 0 ? 0 : 1) }
         if what == "layout" { layoutCheck(a[3], a[4]); exit(bad == 0 ? 0 : 1) }
         if what == "update" { updateCheck(a[3], a[4]); exit(bad == 0 ? 0 : 1) }
+        if what == "bright" { brightCheck(follow: false); brightCheck(follow: true); exit(bad == 0 ? 0 : 1) }
         if what == "own" { ownCheck(); exit(bad == 0 ? 0 : 1) }
         guard AX.trusted, a.count >= 5 else { print("needs Accessibility and a test app"); exit(2) }
         log = a[4]

@@ -129,6 +129,10 @@ struct Prefs: Codable, Equatable {
     var awakeScreen = true
     var awakeIcon = false // the cup also while the Mac may sleep; while it is kept awake the cup is always there
     var awakeApps: [AppRef] = [] // awake while one of these is open
+    // Extra bright
+    var brightOn = false
+    var brightLevel = Bright.most // times what a color was before
+    var brightBattery = true // also without the charger
     // Battery
     var batteryIcon = true // in the menu bar, with the percentage; only on Macs with a battery
     var batteryUse = false // keep track of which apps use it, on this Mac only

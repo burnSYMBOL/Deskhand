@@ -16,19 +16,19 @@ extension Color {
 }
 
 enum Page: String, CaseIterable, Identifiable {
-    case overview, windows, mouse, text, mission, quit, internet, menubar, awake, battery, uninstall, startup, general
+    case overview, windows, mouse, text, mission, quit, internet, menubar, bright, awake, battery, uninstall, startup, general
     var id: String { rawValue }
     static let features: [Page] = [.windows, .mouse, .text, .mission, .quit, .internet]
     var title: String {
         switch self {
         case .overview: "Overview"; case .windows: "Windows"; case .mouse: "Mouse"; case .text: "Text bar"
-        case .mission: "Mission Control"; case .quit: "Quit on close"; case .internet: "Internet"; case .menubar: "Menu bar"; case .awake: "Keep awake"; case .battery: "Battery"; case .uninstall: "Uninstall"; case .startup: "Startup"; case .general: "General"
+        case .mission: "Mission Control"; case .quit: "Quit on close"; case .internet: "Internet"; case .menubar: "Menu bar"; case .bright: "Extra bright"; case .awake: "Keep awake"; case .battery: "Battery"; case .uninstall: "Uninstall"; case .startup: "Startup"; case .general: "General"
         }
     }
     var symbol: String {
         switch self {
         case .overview: "square.grid.2x2"; case .windows: "rectangle.split.2x1"; case .mouse: "computermouse"; case .text: "text.cursor"
-        case .mission: "macwindow.on.rectangle"; case .quit: "power"; case .internet: "network"; case .menubar: "menubar.rectangle"; case .awake: "cup.and.saucer"; case .battery: "battery.75percent"; case .uninstall: "trash"; case .startup: "bolt"; case .general: "gearshape"
+        case .mission: "macwindow.on.rectangle"; case .quit: "power"; case .internet: "network"; case .menubar: "menubar.rectangle"; case .bright: "sun.max"; case .awake: "cup.and.saucer"; case .battery: "battery.75percent"; case .uninstall: "trash"; case .startup: "bolt"; case .general: "gearshape"
         }
     }
     var blurb: String {
@@ -41,6 +41,7 @@ enum Page: String, CaseIterable, Identifiable {
         case .quit: "Closing an app's last window quits the app."
         case .internet: "See what's online. Cut an app off, or let it back on."
         case .menubar: "A black bar that hides the notch, and a calendar."
+        case .bright: "Uses the light your screen keeps back for HDR video, for everything."
         case .awake: "Stops the Mac from falling asleep, for as long as you like."
         case .battery: "Stop charging before 100% so the battery lasts longer."
         case .uninstall: "Remove an app together with the files it left elsewhere."
@@ -50,7 +51,7 @@ enum Page: String, CaseIterable, Identifiable {
     }
     var key: WritableKeyPath<Prefs, Bool>? {
         switch self {
-        case .windows: \.snapOn; case .mouse: \.mouseOn; case .text: \.barOn; case .mission: \.mcOn; case .quit: \.quitOn; case .internet: \.netOn; case .battery: \.limitOn
+        case .windows: \.snapOn; case .mouse: \.mouseOn; case .text: \.barOn; case .mission: \.mcOn; case .quit: \.quitOn; case .internet: \.netOn; case .battery: \.limitOn; case .bright: \.brightOn
         default: nil
         }
     }
@@ -121,10 +122,10 @@ struct Notices: View {
     @ObservedObject var store = Store.shared
     var body: some View {
         VStack(spacing: 8) {
-            if !live.trusted, ![.internet, .menubar, .awake, .battery].contains(page) {
+            if !live.trusted, ![.internet, .menubar, .bright, .awake, .battery].contains(page) {
                 Notice(symbol: "hand.raised", text: "Deskhand needs Accessibility permission before it can touch other apps' windows.", button: "Allow…") { Trust.ask() }
             }
-            ForEach(live.rivals.filter { (page == .overview || $0.does == page.rawValue) && ($0.does != "menubar" || store.p.blackBar) && ($0.does != "battery" || store.p.limitOn) }) { r in
+            ForEach(live.rivals.filter { (page == .overview || $0.does == page.rawValue) && ($0.does != "menubar" || store.p.blackBar) && ($0.does != "battery" || store.p.limitOn) && ($0.does != "bright" || store.p.brightOn) }) { r in
                 Notice(symbol: "exclamationmark.triangle", text: "\(r.name) is running and does the same job, so both will react.", button: "Quit \(r.name)") { live.quit(r) }
             }
         }

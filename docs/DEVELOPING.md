@@ -30,6 +30,7 @@ One small app for windows, scrolling, selected text and internet access. Two nat
 | Log of connections, up to 30 days (off at first) | yes | yes |
 | Uninstall an app with its files elsewhere | yes | no, Windows has its own |
 | Black menu bar that hides the notch, menu bar calendar | yes | no |
+| Extra bright: more than normal white on an XDR screen | yes | no, Windows has its own slider while HDR is on |
 | What used the battery | yes, by energy | yes, by processor time |
 | Battery and percentage in the menu bar | yes | no, Windows has its own |
 | Stop charging at a percentage | yes | no, every maker does it differently |
@@ -47,6 +48,7 @@ One small app for windows, scrolling, selected text and internet access. Two nat
     mac/Tests/guard.sh <Deskhand.app> <test app>           # blocking goes on when Deskhand is closed or crashes
     Deskhand --live own                                    # Deskhand's own window snaps and its page follows
     Deskhand --live keys                                   # changed shortcuts and apps left alone; moves nothing
+    Deskhand --live bright                                 # lights the real screen up for about 20 seconds and puts it back
     Deskhand --live spell <test app> <log>                 # misspelled words really get replaced
     Deskhand --live <what> <test app> <log>                # real windows; only starts when the Mac has been idle for a minute
     dotnet windows/tools/Checks/bin/Release/net10.0/Checks.dll <folder>   # logic, clicks and page pictures, off-screen
@@ -78,6 +80,7 @@ A `Pass` lasts for a time, a number of opens or a number of connections (`Passes
 ## Tools
 
 - **Black menu bar** (`BlackBar`): a black strip between the wallpaper and the menu bar. macOS picks black or white menu text from the wallpaper file, not from what is behind the bar. Only when the text would be black, the picture is swapped for a copy with a black top, kept in Application Support; switching off or quitting puts the user's own back. macOS only allows that for the desktop on screen, so other desktops follow when they come up, and only while Deskhand runs. One of Deskhand's icons tells the color of the text, and macOS reports when it changes.
+- **Extra bright** (`Bright`): one see-through pixel with HDR content, drawn once, makes macOS open the range above white. The screen's color table then lifts every color, at most as far as `maximumExtendedDynamicRangeColorComponentValue` allows. macOS reports every change of that range. The table must have 256 steps: on macOS 26 one with 1024 is cut off at full. A white screen took about 13 W before and 26 W after on a 16-inch M1 Pro, and nothing more above a lift of 1.4, though smaller bright areas have more room. The table goes away with the program. The user's own brightness and whether it follows the room are kept in `brightWas` until they are put back.
 - **Battery use** (`BatteryUse`): off by default, and then nothing is read or recorded. On a Mac `proc_pid_rusage` gives the energy each of the user's programs has used since it started, without administrator rights. The counters are read when macOS reports a new percentage or a change of power source, about 1 ms each time, and only on battery. The differences go to `battery-use.log` next to the settings, by app. Programs of the system can't be read, and ones that start and end between two readings are missed; both are part of "the rest". On Windows the same is done with processor time from `NtQuerySystemInformation`, woken by `PowerSettingRegisterNotification`. The list "Right now" reads every 3 seconds, only while it is on screen.
 - **Charge limit** (`Charge`, `Limit.m`, `Sources/Power`): from 80 percent up macOS's own limit (26.4 and later) is used. It needs no password and works while the Mac sleeps. Below that, or on an older macOS, a small root helper works the chip's switch (`CHTE`, or `CH0B` and `CH0C`). It is only installed when the user asks, sleeps until macOS reports a battery change, takes nothing but a number from 20 to 100, and only from the person at the screen. Macs with firmware from macOS 26.7 or 27 no longer have that switch.
 - **Uninstall**: matches by bundle ID at a dot, so `com.maker.app` never takes files of `com.maker.apps`. Things that only share the name are shown but not ticked. Everything goes to the Trash and can be put back. `Uninstall.allowed` is the last word on what may be moved.

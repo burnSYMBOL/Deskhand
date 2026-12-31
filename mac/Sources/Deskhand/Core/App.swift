@@ -23,6 +23,7 @@ final class Live: ObservableObject {
         .init(id: "io.fadel.MissionControlPlus", name: "Mission Control Plus", does: "mission"),
         .init(id: "onebadidea.Swift-Quit", name: "Swift Quit", does: "quit"),
         .init(id: "pl.maketheweb.TopNotch", name: "TopNotch", does: "menubar"), .init(id: "com.apphousekitchen.aldente-pro", name: "AlDente", does: "battery"), .init(id: "software.micropixels.BatFi", name: "BatFi", does: "battery"),
+        .init(id: "com.goodsnooze.vivid", name: "Vivid", does: "bright"), .init(id: "de.brightintosh.app", name: "BrightIntosh", does: "bright"),
     ]
 
     private(set) var refreshes = 0
@@ -40,6 +41,7 @@ final class Live: ObservableObject {
     // MARK: macOS says when one of these changes, so nothing here is looked at over and over.
 
     private var tokens: [Any] = [], waiting: Timer?
+    private var places: [[NSRect]] = NSScreen.screens.map { [$0.frame, $0.visibleFrame] }
     private let tiling = UserDefaults(suiteName: AppleTiling.domain as String)
     private final class Watcher: NSObject {
         let run: () -> Void
@@ -66,7 +68,9 @@ final class Live: ObservableObject {
             tokens.append(w.addObserver(forName: n, object: nil, queue: .main) { _ in SeamDrag.shared.changed() })
         }
         tokens.append(w.addObserver(forName: NSWorkspace.activeSpaceDidChangeNotification, object: nil, queue: .main) { _ in BlackBar.shared.checkText() })
-        tokens.append(NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main) { _ in if Store.shared.now.blackBar { BlackBar.shared.update() } })
+        tokens.append(NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main) { _ in
+            // This also comes while the range for HDR changes, many times in a row. The bar only cares about where screens are.
+            let now = NSScreen.screens.map { [$0.frame, $0.visibleFrame] }; guard now != self.places else { return }; self.places = now; if Store.shared.now.blackBar { BlackBar.shared.update() } })
         Pointer.shared.listen()
         waitForPermission()
     }
@@ -92,7 +96,7 @@ enum Engine {
     static func apply() {
         if AX.trusted { Taps.shared.start() }
         HotKeys.shared.update(); TextBar.shared.update(); MissionControl.shared.update(); QuitOnClose.shared.update(); Passes.shared.update(); Firewall.shared.update(); SeamDrag.shared.changed(); Pointer.shared.update()
-        MenuCalendar.shared.update(); BatteryIcon.shared.update(); BatteryUse.shared.update(); Cup.shared.update(); Awake.shared.apps(); Homes.shared.apps(); StartNews.shared.update(); Charge.news(); Charge.update(); PowerNews.shared.update(); Journal.shared.set(Store.shared.p.logOn); DispatchQueue.main.async { BlackBar.shared.update() } // after the icons are there
+        MenuCalendar.shared.update(); BatteryIcon.shared.update(); BatteryUse.shared.update(); Cup.shared.update(); Awake.shared.apps(); Homes.shared.apps(); StartNews.shared.update(); Charge.news(); Charge.update(); Bright.shared.update(); PowerNews.shared.update(); Journal.shared.set(Store.shared.p.logOn); DispatchQueue.main.async { BlackBar.shared.update() } // after the icons are there
     }
     static func apply(_ old: Prefs, _ new: Prefs) {
         if old.snapOn != new.snapOn || old.hotkeysOn != new.hotkeysOn || old.keys != new.keys || old.layouts.map(\.id) != new.layouts.map(\.id) || old.lead != new.lead || old.snapSkips != new.snapSkips { HotKeys.shared.update() }
@@ -117,6 +121,7 @@ enum Engine {
         if old.awakeApps != new.awakeApps { Awake.shared.apps() }
         if old.awakeScreen != new.awakeScreen { Awake.shared.again() }
         if old.limitOn != new.limitOn || old.limit != new.limit { Charge.update() }
+        if old.brightOn != new.brightOn || old.brightLevel != new.brightLevel || old.brightBattery != new.brightBattery { Bright.shared.update(); PowerNews.shared.update() }
         if old.menuIcon != new.menuIcon { AppDelegate.shared.updateMenu(); BlackBar.shared.attach() }
     }
 }
@@ -165,7 +170,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         Store.defaults.set(Array(known), forKey: "unityAdded")
     }
 
-    func applicationWillTerminate(_ n: Notification) { if Role.window { return }; Side.shared.close(); BlackBar.shared.restore(); Pointer.shared.restore(); Firewall.shared.stop(); Journal.shared.finish(); BatteryUse.shared.finish() }
+    func applicationWillTerminate(_ n: Notification) { if Role.window { return }; Side.shared.close(); BlackBar.shared.restore(); Bright.shared.stop(); Pointer.shared.restore(); Firewall.shared.stop(); Journal.shared.finish(); BatteryUse.shared.finish() }
 
     func applicationShouldHandleReopen(_ s: NSApplication, hasVisibleWindows: Bool) -> Bool { Role.window ? front(nil) : showWindow(); return false }
 
@@ -242,7 +247,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         m.addItem(.separator())
         for f in Page.features { add(f.title, #selector(toggle(_:)), on: Store.shared.p[keyPath: f.key!], tag: f.rawValue) }
         m.addItem(.separator())
-        let am = NSMenu(); Awake.shared.fill(am); let ai = NSMenuItem(title: "Keep awake", action: nil, keyEquivalent: ""); ai.submenu = am; ai.state = Awake.shared.now.any ? .on : .off; m.addItem(ai); m.addItem(.separator())
+        let am = NSMenu(); Awake.shared.fill(am); let ai = NSMenuItem(title: "Keep awake", action: nil, keyEquivalent: ""); ai.submenu = am; ai.state = Awake.shared.now.any ? .on : .off; m.addItem(ai)
+        if Bright.possible { add("Extra bright", #selector(toggle(_:)), on: Store.shared.p.brightOn, tag: Page.bright.rawValue) }
+        m.addItem(.separator())
         add("Open Deskhand…", #selector(open(_:)))
         add("Quit Deskhand", #selector(quit))
     }
