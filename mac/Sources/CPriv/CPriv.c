@@ -126,8 +126,38 @@ bool dh_should_hold(bool h, int p, int l, bool j) { return dh_hold(h, p, l, j); 
 
 #include <sys/resource.h>
 #include <libproc.h>
-bool dh_energy(int pid, uint64_t *used, uint64_t *started) {
-    struct rusage_info_v6 r = {0};
-    if (proc_pid_rusage(pid, RUSAGE_INFO_V6, (rusage_info_t *)&r)) return false;
-    *used = r.ri_energy_nj; *started = r.ri_proc_start_abstime; return true;
+uint64_t dh_started(int pid) { struct rusage_info_v6 r = {0}; return proc_pid_rusage(pid, RUSAGE_INFO_V6, (rusage_info_t *)&r) ? 0 : r.ri_proc_start_abstime; }
+int dh_parent(int pid) { struct proc_bsdshortinfo i; return proc_pidinfo(pid, PROC_PIDT_SHORTBSDINFO, 0, &i, sizeof i) == (int)sizeof i ? (int)i.pbsi_ppid : -1; }
+bool dh_group(int pid, uint64_t *group) { uint64_t c[5] = {0}; if (proc_pidinfo(pid, 20, 0, c, sizeof c) <= 0) return false; *group = c[0]; return c[0] != 0; }
+bool dh_group_use(uint64_t group, double *processor, double *graphics, double *seconds) {
+    static int (*f)(uint64_t, void *, size_t); static dispatch_once_t once; dispatch_once(&once, ^{ f = sym("coalition_info_resource_usage"); });
+    uint64_t u[80] = {0}; if (!f || f(group, u, sizeof u)) return false;
+    // work done for another group counts there
+    *processor = ((double)u[11] + (double)u[20] - (double)u[21]) / 1e9; *graphics = ((double)u[41] + (double)u[42] - (double)u[43]) / 1e9; *seconds = (double)u[2] / 1e9; return true;
+}
+#include <CoreFoundation/CoreFoundation.h>
+bool dh_chip(double *processor, double *graphics, double *memory) {
+    static CFDictionaryRef (*sample)(void *, CFMutableDictionaryRef, CFTypeRef); static CFStringRef (*name)(CFDictionaryRef), (*unit)(CFDictionaryRef); static int64_t (*value)(CFDictionaryRef, int);
+    static void *from; static CFMutableDictionaryRef list; static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        void *l = dlopen("/usr/lib/libIOReport.dylib", RTLD_LAZY); if (!l) return;
+        CFMutableDictionaryRef (*group)(CFStringRef, CFStringRef, uint64_t, uint64_t, uint64_t) = dlsym(l, "IOReportCopyChannelsInGroup");
+        void *(*subscribe)(void *, CFMutableDictionaryRef, CFMutableDictionaryRef *, uint64_t, CFTypeRef) = dlsym(l, "IOReportCreateSubscription");
+        sample = dlsym(l, "IOReportCreateSamples"); name = dlsym(l, "IOReportChannelGetChannelName"); unit = dlsym(l, "IOReportChannelGetUnitLabel"); value = dlsym(l, "IOReportSimpleGetIntegerValue");
+        if (!group || !subscribe || !sample || !name || !unit || !value) return;
+        CFMutableDictionaryRef all = group(CFSTR("Energy Model"), NULL, 0, 0, 0); if (all) { from = subscribe(NULL, all, &list, 0, NULL); CFRelease(all); }
+    });
+    *processor = *graphics = *memory = 0; if (!from) return false;
+    CFDictionaryRef s = sample(from, list, NULL); if (!s) return false;
+    CFArrayRef a = CFDictionaryGetValue(s, CFSTR("IOReportChannels"));
+    for (CFIndex i = 0; a && i < CFArrayGetCount(a); i++) {
+        CFDictionaryRef c = CFArrayGetValueAtIndex(a, i); CFStringRef n = name(c), u = unit(c); if (!n || !u) continue;
+        double *to = CFStringHasSuffix(n, CFSTR("CPU Energy")) ? processor : CFStringHasSuffix(n, CFSTR("GPU Energy")) ? graphics : CFStringHasPrefix(n, CFSTR("DRAM")) || CFStringHasPrefix(n, CFSTR("DCS")) || CFStringHasPrefix(n, CFSTR("AMCC")) ? memory : NULL; if (!to) continue;
+        double k = CFStringHasPrefix(u, CFSTR("nJ")) ? 1e-9 : CFStringHasPrefix(u, CFSTR("uJ")) ? 1e-6 : CFStringHasPrefix(u, CFSTR("mJ")) ? 1e-3 : 0; *to += (double)value(c, 0) * k;
+    }
+    CFRelease(s); return *processor > 0;
+}
+double dh_watts(const char *key) {
+    io_connect_t c = dh_smc_open(); if (!c) return -1; uint8_t b[32]; float f = -1; if (dh_smc_read(c, key, b) == 4) memcpy(&f, b, 4); IOServiceClose(c);
+    return f >= 0 && f < 1000 ? f : -1; // also refuses what isn't a number
 }

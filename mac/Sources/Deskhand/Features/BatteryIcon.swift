@@ -65,8 +65,8 @@ final class BatteryIcon: NSObject, NSMenuDelegate {
         m.autoenablesItems = false
         add("\(i.percent)%, \(i.words(limit: p.limitOn && !Charge.full.on ? p.limit : 100).lowercased())", nil)
         if let t = Self.left(i) { add(t, nil) }
-        let use = p.batteryUse && !i.plugged ? BatteryUse.shares(BatteryUse.load(), span: 0).apps.prefix(3) : []
-        if !use.isEmpty { m.addItem(.separator()); add("Used the most since unplugged", nil); for u in use { add("\(u.app.name), \(BatteryUse.text(u.percent))", #selector(settings)); m.items.last?.image = { let g = NSWorkspace.shared.icon(forFile: u.app.path); g.size = NSSize(width: 16, height: 16); return g }() } }
+        let use = p.batteryUse && !i.plugged ? BatteryUse.shares(BatteryUse.load(), span: 0).apps.filter { $0.part != .old }.prefix(4) : []
+        if !use.isEmpty { m.addItem(.separator()); add("Used the most since unplugged", nil); for u in use { add("\(u.name), \(BatteryUse.text(u.percent))", #selector(settings)); m.items.last?.image = u.part.map { NSImage(systemSymbolName: $0.symbol, accessibilityDescription: nil) } ?? { let g = NSWorkspace.shared.icon(forFile: u.app.path); g.size = NSSize(width: 16, height: 16); return g }() } }
         m.addItem(.separator()); add("Stop charging at \(p.limit)%", #selector(limit), on: p.limitOn)
         if p.limitOn, p.limit < 100, i.percent < 100 || Charge.full.on { add("Charge to 100% just once", #selector(once), on: Charge.full.on) }
         m.addItem(.separator()); add("Battery settings…", #selector(settings))

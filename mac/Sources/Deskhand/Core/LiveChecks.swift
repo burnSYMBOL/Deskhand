@@ -330,11 +330,17 @@ enum LiveChecks {
     /// A program that keeps a processor core busy for three seconds has to show up with its energy, and the file has to hold it.
     static func useCheck() {
         BatteryUse.file = FileManager.default.temporaryDirectory.appendingPathComponent("deskhand-use.log"); try? FileManager.default.removeItem(at: BatteryUse.file)
-        let a = BatteryUse.counts(), at = mach_absolute_time(), t = Process(); t.executableURL = URL(fileURLWithPath: "/usr/bin/yes"); t.standardOutput = FileHandle.nullDevice; try? t.run(); wait(3)
-        let t0 = Date(), b = BatteryUse.counts(), ms = Date().timeIntervalSince(t0) * 1000, use = BatteryUse.between(a, b, since: at); t.terminate(); let j = use[t.processIdentifier] ?? 0
-        ok(j > 1, String(format: "a busy program took %.1f joules in 3 seconds, %.1f watts", j, j / 3)); ok(use.values.reduce(0, +) >= j, "\(b.count) programs read"); ok(ms < 50, String(format: "in %.1f ms", ms))
-        let i = Charge.Info.read(); ok((i?.full ?? 0) > 50_000 && i!.full < 500_000, String(format: "a full battery holds %.0f Wh", (i?.full ?? 0) / 3600))
-        for x in BatteryUse.drains(a, b, since: at, percent: 0, full: i?.full ?? 1, seconds: 3, at: Date(), fresh: true, owner: BatteryUse.owner).prefix(6) { print(String(format: "    %6.1f J  ", x.joules) + (x.name.isEmpty ? "everything" : x.name)) }
+        let a = BatteryUse.counts(), c0 = BatteryUse.chip(), light = BatteryUse.Light(); light.start(); var all = 0.0, n = 0.0, t = Process()
+        func busy() { t = Process(); t.executableURL = URL(fileURLWithPath: "/usr/bin/yes"); t.standardOutput = FileHandle.nullDevice; try? t.run() }
+        busy(); for i in 0..<12 { wait(1); all += max(0, dh_watts("PSTR")); n += 1; if i == 5 { t.terminate() } } // it has ended long before the second reading
+        let t0 = Date(), b = BatteryUse.counts(), c1 = BatteryUse.chip(), ms = Date().timeIntervalSince(t0) * 1000; light.mark(); let r = BatteryUse.rest(c0, c1, screen: light.joules, asleep: 0), use = BatteryUse.between(a, b, seconds: n)
+        let mine = b.first { $0.value.pids.contains(getpid()) }, j = mine.map { use[$0.key] ?? 0 } ?? 0, apps = use.values.reduce(0, +)
+        ok(j > 6, String(format: "a busy program that has ended still counts for its app: %.1f joules", j)); ok(ms < 60, String(format: "%d apps and programs read in %.1f ms", b.count, ms))
+        ok(c1.known && apps > (r.processor + r.graphics) * 0.6 && apps < (r.processor + r.graphics) * 1.1, String(format: "together they come close to the chip's own meter: %.1f and %.1f joules", apps, r.processor + r.graphics))
+        let parts = apps + max(0, r.processor + r.graphics - apps) + r.memory + r.screen; ok(parts < all * 1.15 && all > 0, String(format: "all that is measured, %.1f W, fits in what the Mac uses, %.1f W", parts / n, all / n))
+        let l = BatteryUse.Load.read(), l0 = BatteryUse.Load(now: l.now, up: l.up - 10); ok(l.times > 0 && l.sum / l.times / 1000 > 1 && l.sum / l.times / 1000 < 200 && BatteryUse.Load.joules(l0, l) != nil, String(format: "macOS adds up what the whole Mac uses: %.1f W on average since it started, %.1f W now", l.sum / l.times / 1000, l.now))
+        let i = Charge.Info.read(); ok((i?.full ?? 0) > 50_000 && i!.full < 500_000, String(format: "a full battery holds %.0f Wh, now %.0f", (i?.full ?? 0) / 3600, (BatteryUse.holds() ?? 0) / 3600))
+        for x in BatteryUse.shares(BatteryUse.drains(a, b, rest: r, real: all, percent: all / n, full: 100 * n, seconds: n, at: Date(), fresh: true, owner: BatteryUse.owner), span: 0).apps { print(String(format: "    %6.2f W  ", x.percent) + x.name + (x.note.isEmpty ? "" : " (\(x.note))")) }
     }
     static func barCheck(_ dir: String) {
         func strip() -> CGRect? {

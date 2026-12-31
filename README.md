@@ -137,7 +137,7 @@ macOS only lets apps move windows and read selected text with that permission. W
 <br>
 
 - **Windows:** it passes its automatic checks, but nobody has run it on a real PC yet. Please [report](../../issues) anything odd.
-- **Battery use:** off until you turn it on, so nothing is recorded before. Deskhand can only tell what happened since it started keeping track. On a Mac it shows the energy macOS counts for each app's work, with the screen and macOS itself as "the rest". Windows doesn't tell apps that, so there it goes by how much work each program gave the processor.
+- **Battery use:** off until you turn it on, so nothing is recorded before. On a Mac it shows each app, the screen, memory, macOS and sleep. Wi-Fi, storage and a few other parts have no meter, so they share one line. On Windows it depends on the PC: with an energy meter for the processor you see where the battery went, but the screen is together with the other parts. Without one it goes by how much work each program did.
 - **Charge limit below 80%:** needs a small helper that hasn't been tried on a real Mac. From 80% up, macOS's own limit does the work.
 - **Extra bright:** needs an XDR screen, such as in a 14 or 16-inch MacBook Pro with Apple silicon. It was tried on one of those, but not on Apple's separate XDR displays. A white page gets about twice as bright, going by the screen's power use. That also uses more battery.
 - **Blocking on the Mac:** can't stop programs that run as the system itself.

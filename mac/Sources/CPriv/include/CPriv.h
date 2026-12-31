@@ -38,5 +38,11 @@ int dh_charge_switch(void); // whether the chip has a switch for limits under 80
 int dh_power(int limit, int once); // tells the helper. 1 done, 0 refused, -1 no helper
 bool dh_should_hold(bool holding, int percent, int limit, bool justPluggedIn); // the rule the helper follows (Hold.h)
 
-/// The energy a program of this user has used since it started, in nanojoules, as macOS counts it. False for programs of the system.
-bool dh_energy(int pid, uint64_t *used, uint64_t *started);
+/// macOS keeps everything an app starts together in one group, also for its own programs, and adds up what the group used, including programs that have ended. Anybody may read it. Joules.
+bool dh_group(int pid, uint64_t *group);
+bool dh_group_use(uint64_t group, double *processor, double *graphics, double *seconds); // seconds: how long it has had programs
+/// What the parts of the chip used since the Mac started, in joules. False when this Mac doesn't tell.
+bool dh_chip(double *processor, double *graphics, double *memory);
+double dh_watts(const char *key); // a power meter of the Mac, such as PDBR for the light of the screen. Below zero: there is none
+int dh_parent(int pid);
+uint64_t dh_started(int pid); // 0 for programs of the system

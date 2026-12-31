@@ -1,21 +1,22 @@
+import CPriv
 import SwiftUI
 
 /// What uses power at this moment. Reads macOS' counters every 3 seconds, only while the page shows it.
 final class UseNow: ObservableObject {
     static let shared = UseNow()
-    struct Live: Identifiable { let app: AppRef, watts: Double; var id: String { app.id } }
-    @Published var now: [Live]?
+    /// percent is in watts here.
+    @Published var now: (watts: Double, list: [BatteryUse.Share])?
     var fake: [BatteryUse.Share]?
-    private var timer: Timer?, last: (at: UInt64, counts: [pid_t: BatteryUse.Count])?
+    private var timer: Timer?, last: (at: UInt64, counts: [UInt64: BatteryUse.Count], chip: BatteryUse.Chip)?
     func start() { guard timer == nil, !Shots.on else { return }; last = nil; look(); timer = Timer.scheduledTimer(withTimeInterval: 3, repeats: true) { [weak self] _ in self?.look() }; timer?.tolerance = 0.5; DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in if self?.timer != nil { self?.look() } } }
     func stop() { timer?.invalidate(); timer = nil; last = nil; now = nil }
     private func look() {
-        let c = BatteryUse.counts(), t = clock_gettime_nsec_np(CLOCK_UPTIME_RAW), clock = mach_absolute_time(); defer { last = (clock, c); at = t }
-        guard let last, t > at else { return }; var apps: [String: (AppRef, Double)] = [:]; let s = Double(t - at) / 1e9
-        for (pid, j) in BatteryUse.between(last.counts, c, since: last.at) where j / s > 0.005 { if let o = BatteryUse.owner(pid) { apps[o.id, default: (o, 0)].1 += j / s } }
-        now = apps.values.map { Live(app: $0.0, watts: $0.1) }.sorted { $0.watts > $1.watts }
+        let c = BatteryUse.counts(), chip = BatteryUse.chip(), t = clock_gettime_nsec_np(CLOCK_UPTIME_RAW); defer { last = (t, last?.counts.merging(c) { $1 } ?? c, chip) }
+        guard let last, t > last.at else { return }; let s = Double(t - last.at) / 1e9, all = max(0, dh_watts("PSTR"))
+        // As if a full battery held 100 joules for each second: then a percent is a watt.
+        let d = BatteryUse.drains(last.counts, c, rest: BatteryUse.rest(last.chip, chip, screen: max(0, dh_watts("PDBR")) * s, asleep: 0), real: all * s, percent: all, full: 100 * s, seconds: s, at: Date(), fresh: true, owner: BatteryUse.owner)
+        let r = BatteryUse.shares(d, span: 0); now = (r.total, r.apps)
     }
-    private var at: UInt64 = 0
 }
 
 /// The list on the page "Battery".
@@ -27,7 +28,7 @@ struct BatteryUseCard: View {
     @State private var all: [Drain] = []
     @State private var sure = false
     private var sums: (total: Double, seconds: Double, apps: [BatteryUse.Share]) {
-        if let f = live.fake { return (total: 48, seconds: 12_600, apps: f) }
+        if let f = live.fake { return (total: f.reduce(0) { $0 + $1.percent }, seconds: 12_600, apps: f) }
         return span > 0 ? BatteryUse.shares(all, span: span - 1) : (total: 0, seconds: 0, apps: [])
     }
     var body: some View {
@@ -40,15 +41,17 @@ struct BatteryUseCard: View {
             }.padding(.horizontal, 16).padding(.vertical, 10)
             Rule()
             if span == 0 {
-                let l = live.fake.map { $0.map { UseNow.Live(app: $0.app, watts: $0.percent / 5) } } ?? live.now
-                if let l { let top = max(l.first?.watts ?? 1, 0.5); ForEach(l.prefix(8)) { row($0.app, $0.watts / top, String(format: "%.2f W", $0.watts)) }; if l.isEmpty { quiet("Nothing is using much right now.") } } else { quiet("Measuring…") }
+                if let l = live.fake.map({ (watts: $0.reduce(0) { $0 + $1.percent } / 3, list: $0.map { var x = $0; x = .init(app: x.app, percent: x.percent / 3, part: x.part, note: x.note); return x }) }) ?? live.now {
+                    sum(String(format: "%.1f W in all", l.watts), "")
+                    let top = max(l.list.first?.percent ?? 1, 0.5); ForEach(l.list.filter { $0.percent >= 0.01 }.prefix(12)) { row($0, $0.percent / top, String(format: "%.2f W", $0.percent)) }
+                } else { quiet("Measuring…") }
             } else if !store.p.batteryUse { quiet("Off. Once you turn it on, it shows what uses the battery from then on.") }
             else if s.total <= 0 { quiet("Nothing recorded yet. Deskhand notes it while the Mac runs on its battery.") }
             else {
-                HStack { Text("\(BatteryUse.text(s.total)) of a full battery"); Spacer(); Text(BatteryIcon.time(Int(s.seconds / 60)) + " on battery") }.font(.system(size: 12.5)).foregroundStyle(.secondary).padding(.horizontal, 16).padding(.top, 10).padding(.bottom, 4)
-                let rest = max(0, s.total - s.apps.reduce(0) { $0 + $1.percent }), top = max(s.apps.first?.percent ?? 0, rest, 0.1)
-                ForEach(s.apps.prefix(10)) { row($0.app, $0.percent / top, BatteryUse.text($0.percent)) }
-                row(nil, rest / top, BatteryUse.text(rest))
+                sum("\(BatteryUse.text(s.total)) of a full battery", BatteryIcon.time(Int(s.seconds / 60)) + " on battery")
+                let top = max(s.apps.first?.percent ?? 0, 0.1)
+                ForEach(s.apps.prefix(14)) { row($0, $0.percent / top, BatteryUse.text($0.percent)) }
+                if s.apps.count > 14 { row(.init(app: AppRef(name: "Everything else", path: "", bundleID: ""), percent: 0, part: .small), s.apps.dropFirst(14).reduce(0) { $0 + $1.percent } / top, BatteryUse.text(s.apps.dropFirst(14).reduce(0) { $0 + $1.percent })) }
             }
             Rule()
             Switch("Keep track of battery use", "Off by default. Kept only on this Mac, for 30 days", $store.p.batteryUse)
@@ -59,12 +62,13 @@ struct BatteryUseCard: View {
     }
     private func load() { guard !Shots.on else { return }; DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { all = BatteryUse.load() } } // the main program writes it first
     private func quiet(_ t: String) -> some View { Text(t).font(.system(size: 13)).foregroundStyle(.secondary).frame(maxWidth: .infinity).padding(.vertical, 22) }
-    private func row(_ a: AppRef?, _ part: Double, _ value: String) -> some View {
+    private func sum(_ a: String, _ b: String) -> some View { HStack { Text(a); Spacer(); Text(b) }.font(.system(size: 12.5)).foregroundStyle(.secondary).padding(.horizontal, 16).padding(.top, 10).padding(.bottom, 4) }
+    private func row(_ a: BatteryUse.Share, _ part: Double, _ value: String) -> some View {
         HStack(spacing: 11) {
-            Group { if let a { Image(nsImage: a.icon).resizable() } else { Image(systemName: "laptopcomputer").font(.system(size: 15)).foregroundStyle(.secondary) } }.frame(width: 24, height: 24)
-            Text(a?.name ?? "Screen, macOS and the rest").font(.system(size: 13)).lineLimit(1).frame(width: 200, alignment: .leading)
-            GeometryReader { g in ZStack(alignment: .leading) { Capsule().fill(Color.line.opacity(0.6)); Capsule().fill(a == nil ? Color.secondary.opacity(0.5) : Color.brand).frame(width: max(4, g.size.width * min(1, part))) } }.frame(height: 6)
-            Text(value).font(.system(size: 12.5, weight: .medium)).monospacedDigit().frame(width: 74, alignment: .trailing)
-        }.padding(.horizontal, 16).padding(.vertical, 5).help(a?.path ?? "The screen, Wi-Fi, parts of macOS, and programs that ended before they could be read").accessibilityElement(children: .combine)
+            Group { if let p = a.part { Image(systemName: p.symbol).font(.system(size: 14)).foregroundStyle(.secondary) } else { Image(nsImage: a.app.icon).resizable() } }.frame(width: 24, height: 24)
+            VStack(alignment: .leading, spacing: 1) { Text(a.name).font(.system(size: 13)).lineLimit(1); if !a.note.isEmpty { Text(a.note).font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(2) } }.frame(width: 210, alignment: .leading)
+            GeometryReader { g in ZStack(alignment: .leading) { Capsule().fill(Color.line.opacity(0.6)); Capsule().fill(a.part == nil ? Color.brand : Color.secondary.opacity(0.5)).frame(width: max(4, g.size.width * min(1, part))) } }.frame(height: 6)
+            Text(value).font(.system(size: 12.5, weight: .medium)).monospacedDigit().frame(width: 78, alignment: .trailing)
+        }.padding(.horizontal, 16).padding(.vertical, 5).help(a.part?.help ?? "\(a.app.path)\nIncludes everything it started, also what has ended since").accessibilityElement(children: .combine)
     }
 }

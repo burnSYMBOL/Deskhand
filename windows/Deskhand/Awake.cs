@@ -91,7 +91,7 @@ static unsafe class Woke
     [DllImport("powrprof")] static extern uint PowerRegisterSuspendResumeNotification(uint flags, in Subscribe s, out nint handle);
     static nint _h;
     public static void Listen() { if (!OperatingSystem.IsWindows() || _h != 0) return; var s = new Subscribe { Callback = &Told }; uint no = PowerRegisterSuspendResumeNotification(2, s, out _h); if (no != 0) Program.Log("Waking up: " + no); }
-    [UnmanagedCallersOnly(CallConvs = [typeof(System.Runtime.CompilerServices.CallConvStdcall)])] static uint Told(nint c, uint kind, nint setting) { if (kind == 0x12) Task.Run(() => { Awake.Check(); Avalonia.Threading.Dispatcher.UIThread.Post(Passes.Update); }); return 0; }
+    [UnmanagedCallersOnly(CallConvs = [typeof(System.Runtime.CompilerServices.CallConvStdcall)])] static uint Told(nint c, uint kind, nint setting) { if (kind == 4) BatteryUse.Sleep(true); if (kind == 0x12) Task.Run(() => { BatteryUse.Sleep(false); Awake.Check(); Avalonia.Threading.Dispatcher.UIThread.Post(Passes.Update); }); return 0; }
 }
 
 /// <summary>Knows which of the listed apps are open, without looking over and over: an app that comes to the front may be new, and Windows itself says when one ends.</summary>
