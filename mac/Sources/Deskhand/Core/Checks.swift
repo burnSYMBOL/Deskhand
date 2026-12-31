@@ -70,6 +70,14 @@ enum Checks {
         ok(Awake.label(90) == "1 hour 30 minutes" && Awake.label(0) == "Until I turn it off" && Awake.label(120) == "2 hours", "times in words")
         func held() -> Bool { let t = Process(), o = Pipe(); t.executableURL = URL(fileURLWithPath: "/usr/bin/pmset"); t.arguments = ["-g", "assertions"]; t.standardOutput = o; try? t.run(); let d = o.fileHandleForReading.readDataToEndOfFile(); return String(decoding: d, as: UTF8.self).split(separator: "\n").contains { $0.contains("pid \(getpid())(") && $0.contains("Deskhand keeps this Mac awake") } }
         ok(!Awake.shared.now.on && !held(), "sleeps as usual at first"); Awake.shared.start(1); ok(Awake.shared.now.on && held(), "macOS is asked to stay awake"); Awake.shared.start(0); ok(Awake.shared.now.until == nil && held(), "and without an end"); Awake.shared.stop(); ok(!Awake.shared.now.on && !held(), "and may sleep again")
+        do { // over a restart
+            let a = Awake.shared, key = Awake.key; func saved() -> Data? { Store.defaults.data(forKey: key) }
+            a.start(0); let forever = saved(); a.start(30); let timed = saved(), end = a.now.until; ok(forever != nil && timed != nil && forever != timed, "that it is on is remembered"); a.stop(); ok(saved() == nil, "and forgotten once it is turned off")
+            Store.defaults.set(forever, forKey: key); a.resume(); ok(a.now.on && a.now.until == nil && held(), "still awake after Deskhand starts again"); a.stop()
+            Store.defaults.set(timed, forKey: key); a.resume(); ok(a.now.on && end != nil && abs(a.now.until!.timeIntervalSince(end!)) < 0.01 && held(), "with the same end as before"); a.stop()
+            Store.defaults.set(try? JSONEncoder().encode(Awake.State(on: true, until: Date().addingTimeInterval(-5))), forKey: key); a.resume(); ok(!a.now.any && !held() && saved() == nil, "but not when its time is up")
+            Store.defaults.set(Data("x".utf8), forKey: key); a.resume(); ok(!a.now.any, "a damaged note does nothing"); Store.defaults.removeObject(forKey: key); a.resume(); ok(!a.now.any, "off stays off")
+        }
         do { // while apps are open
             var open: [(id: String?, path: String?)] = []; let a = Awake.shared, was = Store.shared.p, real = a.open; a.open = { open }; defer { a.open = real; Store.shared.p = was; a.apps() }
             Store.shared.p.awakeApps = [AppRef(name: "Blender", path: "/B.app", bundleID: "b"), AppRef(name: "Unity", path: "/U.app", bundleID: "u")]

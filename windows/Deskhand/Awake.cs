@@ -3,7 +3,7 @@ using System.Runtime.InteropServices;
 
 namespace Deskhand;
 
-/// <summary>Keeps the PC awake for a while, or while certain apps are open. Windows does the work: Deskhand asks once and takes it back at the end. What the user turns on is always off when Deskhand starts.</summary>
+/// <summary>Keeps the PC awake for a while, or while certain apps are open. Windows does the work: Deskhand asks once and takes it back at the end.</summary>
 public static class Awake
 {
     public static readonly int[] Choices = [15, 30, 60, 120, 300, 480];
@@ -46,6 +46,23 @@ public static class Awake
         bool held = Any; On = on; Until = until; Apps = apps;
         End.Change(until is { } u ? Math.Max(1, (int)Math.Ceiling((u - DateTime.UtcNow).TotalMilliseconds) + 20) : Timeout.Infinite, Timeout.Infinite);
         if (Any != held) Hold();
+        Remember();
+    }
+    // What the user turned on outlasts Deskhand: an update or a restart of the PC must not end it unnoticed. Only turning it off or its end time does.
+    internal static string? Note => Prefs.File is { } f ? Path.Combine(Path.GetDirectoryName(f)!, "awake.txt") : null;
+    static void Remember()
+    {
+        if (Note is not { } n) return;
+        try { if (On) { Directory.CreateDirectory(Path.GetDirectoryName(n)!); File.WriteAllText(n, Until?.ToString("O", System.Globalization.CultureInfo.InvariantCulture) ?? "on"); } else if (File.Exists(n)) File.Delete(n); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { Program.Log("Keep awake: " + e.Message); }
+    }
+    /// <summary>Once, when Deskhand starts.</summary>
+    internal static void Resume()
+    {
+        string t; try { if (Note is not { } n || !File.Exists(n)) return; t = File.ReadAllText(n).Trim(); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { Program.Log("Keep awake: " + e.Message); return; }
+        DateTime? until = null; if (t != "on") until = DateTime.TryParseExact(t, "O", System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.RoundtripKind, out var u) ? u : DateTime.MinValue;
+        lock (Gate) { bool go = until is not { } x || x > DateTime.UtcNow; Set(go, go ? until : null, Apps); }
+        Changed?.Invoke();
     }
     static void Hold()
     {

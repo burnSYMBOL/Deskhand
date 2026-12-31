@@ -21,7 +21,7 @@ One small app for windows, scrolling, selected text and internet access. Two nat
 | Let a blocked app online for a while: minutes, opens or connections | yes, time goes on when Deskhand is closed | yes, ends when Deskhand closes |
 | Save every setting in one file, restore it, and undo that | yes | yes |
 | Text bar: black glass, the accent color under the cursor | yes | yes |
-| Keep awake, with or without an end | yes, with a cup in the menu bar while it does | yes, also in the menu by the clock |
+| Keep awake, with or without an end; it goes on after an update or a restart | yes, with a cup in the menu bar while it does | yes, also in the menu by the clock |
 | Keep awake while chosen apps are open | yes | yes |
 | Saved window layouts, each with its own shortcut | yes | yes |
 | Update from GitHub, only when asked | yes | yes |

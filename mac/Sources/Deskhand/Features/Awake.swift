@@ -49,7 +49,18 @@ final class Awake {
             t.resume(); end = t
         }
         if now.any || held { hold() }
+        remember()
         Side.shared.tell(); AppDelegate.shared.updateMenu(); Cup.shared.update()
+    }
+    /// What the user turned on outlasts Deskhand: an update or a restart of the Mac must not end it unnoticed. Only turning it off or its end time does.
+    private func remember() {
+        if now.on, let d = try? JSONEncoder().encode(State(on: true, until: now.until)) { Store.defaults.set(d, forKey: Self.key) } else { Store.defaults.removeObject(forKey: Self.key) }
+    }
+    static let key = "awake"
+    /// Once, when Deskhand starts.
+    func resume() {
+        guard let d = Store.defaults.data(forKey: Self.key), let s = try? JSONDecoder().decode(State.self, from: d), s.on else { return }
+        if let u = s.until, u <= Date() { Store.defaults.removeObject(forKey: Self.key) } else { set(true, s.until, now.apps) }
     }
     private func hold() {
         if id != 0 { IOPMAssertionRelease(id); id = 0 }

@@ -263,6 +263,14 @@ unsafe
 
 // ---- The window ----
 Prefs.File = Path.Combine(dir, "settings.json"); File.Delete(Prefs.File); Deskhand.Program.Headless = true;
+{
+    var kept = Awake.Note!; string? Saved() => File.Exists(kept) ? File.ReadAllText(kept) : null;
+    Awake.Start(0); var forever = Saved(); Awake.Start(30); var timed = Saved(); var end = Awake.Until; Ok(forever == "on" && timed != null && timed != forever, "that it is on is remembered"); Awake.Stop(); Ok(Saved() == null, "and forgotten once it is turned off");
+    File.WriteAllText(kept, forever!); Awake.Resume(); Ok(Awake.On && Awake.Until == null, "still awake after Deskhand starts again"); Awake.Stop();
+    File.WriteAllText(kept, timed!); Awake.Resume(); Ok(Awake.On && Awake.Until == end, "with the same end as before"); Awake.Stop();
+    foreach (var stale in new[] { DateTime.UtcNow.AddSeconds(-5).ToString("O"), "x", "" }) { File.WriteAllText(kept, stale); Awake.Resume(); Ok(!Awake.Any && Saved() == null, "not when its time is up or the note is damaged"); }
+    Awake.Resume(); Ok(!Awake.Any, "off stays off");
+}
 AppBuilder.Configure<App>().UseSkia().UseHeadless(new AvaloniaHeadlessPlatformOptions { UseHeadlessDrawing = false }).WithInterFont().SetupWithoutStarting();
 AppRef A(string name, string p) => new(name, p);
 var chrome = A("Google Chrome", @"C:\Program Files\Google\Chrome\Application\chrome.exe"); var ps = A("Adobe Photoshop", @"C:\Program Files\Adobe\Photoshop\Photoshop.exe"); var note = A("Notepad", @"C:\Windows\notepad.exe");

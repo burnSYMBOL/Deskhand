@@ -13,7 +13,7 @@ public sealed partial class MainWindow
     Control AwakePage()
     {
         var f = WindowSide.Facts; int now = Prefs.Now.AwakeMinutes; var list = Awake.Choices.Prepend(0).ToList(); if (!list.Contains(now)) list.Add(now);
-        var state = Ui.Row(18, Ui.Icon("cup", 40, Ui.B(f.AnyAwake ? Ui.Brand : Ui.Soft), 1.4), Ui.Col(3, Ui.T(f.AnyAwake ? "Staying awake" : "Sleeping as usual", 17, FontWeight.SemiBold), Ui.T(!f.AnyAwake ? "Off whenever Deskhand starts" : Awake.Why(f.Awake, f.AwakeUntil, f.AwakeApps), 13, c: Ui.B(Ui.Soft))));
+        var state = Ui.Row(18, Ui.Icon("cup", 40, Ui.B(f.AnyAwake ? Ui.Brand : Ui.Soft), 1.4), Ui.Col(3, Ui.T(f.AnyAwake ? "Staying awake" : "Sleeping as usual", 17, FontWeight.SemiBold), Ui.T(!f.AnyAwake ? "Once on, it stays on until you turn it off or its time is up" : Awake.Why(f.Awake, f.AwakeUntil, f.AwakeApps), 13, c: Ui.B(Ui.Soft))));
         var go = f.AnyAwake ? Ui.Push("Turn off", () => WindowSide.Send("awake", "-1")) : Ui.Push("Keep awake", () => WindowSide.Send("awake", Prefs.Now.AwakeMinutes.ToString()), true);
         return Ui.Col(16, Head("Keep awake", "Stops the PC from falling asleep, for as long as you like."),
             Ui.Box(new Border { Padding = new(20, 18), Child = Ui.Split(state, go) }),

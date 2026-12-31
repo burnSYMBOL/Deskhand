@@ -148,7 +148,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         addUnity()
         Store.shared.changed.sink { Side.shared.changed(); Engine.apply($0, Store.shared.p) }.store(in: &bag)
         Live.shared.refresh()
-        Engine.apply()
+        Engine.apply(); Awake.shared.resume()
         Guard.takeOver()
         updateMenu()
         Live.shared.listen()
@@ -165,7 +165,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         Store.defaults.set(Array(known), forKey: "unityAdded")
     }
 
-    func applicationWillTerminate(_ n: Notification) { if Role.window { return }; Side.shared.close(); Awake.shared.stop(); BlackBar.shared.restore(); Pointer.shared.restore(); Firewall.shared.stop(); Journal.shared.finish(); BatteryUse.shared.finish() }
+    func applicationWillTerminate(_ n: Notification) { if Role.window { return }; Side.shared.close(); BlackBar.shared.restore(); Pointer.shared.restore(); Firewall.shared.stop(); Journal.shared.finish(); BatteryUse.shared.finish() }
 
     func applicationShouldHandleReopen(_ s: NSApplication, hasVisibleWindows: Bool) -> Bool { Role.window ? front(nil) : showWindow(); return false }
 

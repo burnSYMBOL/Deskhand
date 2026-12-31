@@ -63,7 +63,7 @@ struct AwakePage: View {
                     Image(systemName: now.any ? "cup.and.saucer.fill" : "cup.and.saucer").font(.system(size: 40, weight: .light)).foregroundStyle(now.any ? Color.brand : .secondary).frame(width: 64)
                     VStack(alignment: .leading, spacing: 3) {
                         Text(now.any ? "Staying awake" : "Sleeping as usual").font(.system(size: 17, weight: .semibold))
-                        Text(now.any ? now.why : "Off whenever Deskhand starts").font(.system(size: 13)).foregroundStyle(.secondary)
+                        Text(now.any ? now.why : "Once on, it stays on until you turn it off or its time is up").font(.system(size: 13)).foregroundStyle(.secondary)
                     }
                     Spacer()
                     if now.any { Button("Turn off") { side.send(.awake(nil)) }.controlSize(.large) }
