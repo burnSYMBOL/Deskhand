@@ -58,10 +58,11 @@ enum Uninstall {
     }
     static func leftovers(of a: App, among all: [App], in dirs: [URL] = places()) -> [Piece] {
         let others = Set(all.filter { $0.id != a.id }.map { $0.bundleID.lowercased() }.filter { !$0.isEmpty && $0 != a.bundleID.lowercased() }), otherNames = all.filter { $0.id != a.id }.reduce(into: Set<String>()) { $0.formUnion($1.names) }
+        let twin = !a.bundleID.isEmpty && all.contains { $0.id != a.id && $0.bundleID.lowercased() == a.bundleID.lowercased() } // another copy stays, and these files are its own as well
         let maker = a.bundleID.lowercased().split(separator: ".").dropFirst().first.map(String.init) ?? ""
         let last = a.bundleID.lowercased().split(separator: ".").last.map(String.init) ?? ""
         var out: [Piece] = [], had = Set([a.url.path])
-        func add(_ u: URL, _ f: Fit) { if had.insert(u.path).inserted { out.append(Piece(url: u, size: size(u), sure: f == .sure)) } }
+        func add(_ u: URL, _ f: Fit) { if had.insert(u.path).inserted { out.append(Piece(url: u, size: size(u), sure: f == .sure && !twin)) } }
         for d in dirs {
             for f in (try? FileManager.default.contentsOfDirectory(atPath: d.path)) ?? [] where !f.hasPrefix(".") {
                 let u = d.appendingPathComponent(f)

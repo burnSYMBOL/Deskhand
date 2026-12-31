@@ -5,8 +5,8 @@ namespace Deskhand;
 /// <summary>One thread with a hidden window that hears the touchpad, the mouse and the keyboard shortcuts.</summary>
 static unsafe class Input
 {
-    static nint _hwnd, _hook; static Thread? _thread;
-    static readonly Win.Proc Proc = WndProc; static readonly Win.HookProc Hook = Mouse; static readonly Win.EventProc Front = (_, ev, w, _, _, _, _) => { SeamDrag.Changed(); try { if (ev == 3) { SetKeys(); AwakeApps.Front(); Homes.Front(w); } } catch (Exception e) { Program.Log("Shortcuts: " + e.Message); } }; // kept here so they are never collected
+    static nint _hwnd, _hook; internal static nint Window => _hwnd; static Thread? _thread;
+    static readonly Win.Proc Proc = WndProc; static readonly Win.HookProc Hook = Mouse; static readonly Win.EventProc Front = (_, ev, w, _, _, _, _) => { SeamDrag.Changed(); try { if (ev == 3) { SetKeys(); AwakeApps.Front(); Homes.Front(w); Net.Front(w); } } catch (Exception e) { Program.Log("Shortcuts: " + e.Message); } }; // kept here so they are never collected
     static readonly Dictionary<nint, Pad?> Pads = [];
     static SwipeTracker? _swipe; static nint _target; static long _quietUntil, _lastFrame;
     public static bool HasTouchpad { get; private set; }
@@ -79,7 +79,7 @@ static unsafe class Input
     static bool StartSwipe()
     {
         if (!Prefs.Now.SnapOn || !Prefs.Now.SwipeOn) return false;
-        if (Win.GetAsyncKeyState(1) < 0) return false; // one finger holds the button while the other drags the window
+        if (Win.LeftDown) return false; // one finger holds the button while the other drags the window
         Win.GetCursorPos(out var p);
         _target = Mover.TitleBar(p);
         return _target != 0;

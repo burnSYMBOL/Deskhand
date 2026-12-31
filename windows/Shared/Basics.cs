@@ -75,6 +75,8 @@ static class Programs
         // Office apps share one folder, and blocking Word must not block Excel.
         if (Sys.Has(exe, @"\Microsoft Office\") || Sys.Has(exe, @"\Common Files\")) return null;
         var parts = exe.Split('\\'); string Up(int n) => string.Join("\\", parts.Take(n));
+        // Steam keeps every game in one folder, on any drive, and blocking one game must not block the others.
+        for (int i = 0; i < parts.Length; i++) if (Sys.Same(parts[i], "steamapps")) return i + 1 < parts.Length && Sys.Same(parts[i + 1], "common") && parts.Length - 1 >= i + 3 ? Up(i + 3) : null;
         for (int i = 0; i < parts.Length - 2; i++)
         {
             bool root = Sys.Same(parts[i], "Program Files") || Sys.Same(parts[i], "Program Files (x86)") || Sys.Same(parts[i], "Programs") && i > 1 && Sys.Same(parts[i - 1], "Local");

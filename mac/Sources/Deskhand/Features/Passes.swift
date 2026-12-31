@@ -37,10 +37,15 @@ extension Prefs {
             return closed
         }
     }
+    /// A new app that is held back until there is an answer.
+    func waits(_ a: AppRef) -> Bool { askOn && netOn && !askKnown.contains(a.path) && !blocked.contains { $0.id == a.id } && !Newcomer.isApple(a.path) && a.path != Bundle.main.bundlePath }
     func isCut(_ a: AppRef) -> Bool { blocked.contains { $0.id == a.id } && pass(a.id) == nil }
     mutating func let_(_ p: Pass) { passes.removeAll { $0.app == p.app }; passes.append(p) }
     mutating func block(_ a: AppRef) { passes.removeAll { $0.app == a.id }; if !blocked.contains(where: { $0.id == a.id }) { blocked.append(a) } }
-    mutating func free(_ a: AppRef) { passes.removeAll { $0.app == a.id }; blocked.removeAll { $0.id == a.id } }
+    mutating func free(_ a: AppRef) {
+        passes.removeAll { $0.app == a.id }; blocked.removeAll { $0.id == a.id }
+        if askOn, !askKnown.contains(a.path) { askKnown.append(a.path) } // that is a yes, so nobody has to ask any more
+    }
 }
 
 /// Counts what each pass has used and blocks the app again when it is over. Sleeps until then. Main thread only.

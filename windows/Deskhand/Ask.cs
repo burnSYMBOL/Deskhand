@@ -23,6 +23,8 @@ public static class Newcomer
         foreach (var p in Running()) all.Add(Key(p));
         return [.. all];
     }
+    /// <summary>Until 1.11.1 all of Steam's games counted as one app, or went by their file. Those that were known stay known.</summary>
+    internal static List<string> Games(List<string> known, Func<string, IEnumerable<string>> folders) => [.. known.SelectMany(k => k.EndsWith(@"\steamapps") ? folders(k + @"\common").Select(f => f.ToLowerInvariant()).Append(k) : Sys.Has(k, @"\steamapps\") ? [Key(k)] : [k]).Distinct()];
     internal static List<string> Running() => [.. Sys.Running().Select(p => p.Value)];
 }
 
@@ -92,11 +94,22 @@ static class Ask
         var p = Prefs.Now; if (!p.AskOn || !p.NetOn) { Later.Clear(); if (Wants.Count == 0) return; Wants.Clear(); Show(); }
         else if (Wants.RemoveAll(w => p.AskKnown.Contains(Newcomer.Key(w))) > 0) Show();
     }
+    static List<AppRef> _open = [];
+    /// <summary>These blocked apps got online again through an update, and Windows wants a yes before they can be blocked.</summary>
+    internal static void Renew(List<AppRef> open) { if (open.Select(a => a.Id).SequenceEqual(_open.Select(a => a.Id))) return; _open = open; Show(); }
+    static async void Renewed(bool yes) { _open = []; Show(); if (yes && await Task.Run(Net.Apply) is { } no) { Side.Trouble = no; Side.Tell(); } }
+    internal static Control RenewCard(List<AppRef> l, Action<bool> say)
+    {
+        var name = l.Count == 1 ? l[0].Name : l[0].Name + " and " + (l.Count - 1) + " more"; var t = Ui.T(name + (l.Count == 1 ? " was" : " were") + " updated", 14, FontWeight.SemiBold); t.TextWrapping = TextWrapping.Wrap;
+        var note = Ui.Note("The new version isn't blocked yet. Windows asks for permission to block it."); note.TextWrapping = TextWrapping.Wrap;
+        var top = new Grid { ColumnDefinitions = new("Auto,*"), ColumnSpacing = 12 }; top.Children.Add(Ui.AppIcon(l[0].Path, 40)); var words = Ui.Col(3, t, note); Grid.SetColumn(words, 1); top.Children.Add(words);
+        return new Border { Width = 370, Background = Ui.B(Ui.Card), BorderBrush = Ui.B(Ui.Line), BorderThickness = new(1), CornerRadius = new(8), Padding = new(16), Child = Ui.Col(14, top, Ui.Split(new Panel(), Ui.Row(8, Ui.Push("Not now", () => say(false)), Ui.Push("Block again", () => say(true), true)))) };
+    }
     internal static void Show()
     {
-        if (Program.Headless) return; _w?.Close(); _w = null; if (Wants.Count == 0 && StartNews.New.Count == 0) return;
+        if (Program.Headless) return; _w?.Close(); _w = null; if (Wants.Count == 0 && _open.Count == 0 && StartNews.New.Count == 0) return;
         Ui.Dark = Application.Current?.ActualThemeVariant == Avalonia.Styling.ThemeVariant.Dark;
-        var w = _w = new Floating(true) { Content = Wants.Count == 0 ? StartNews.Card() : View(Wants[0], Wants.Count - 1, Say, Was.GetValueOrDefault(Newcomer.Key(Wants[0]))), SizeToContent = SizeToContent.WidthAndHeight };
+        var w = _w = new Floating(true) { Content = Wants.Count == 0 ? _open.Count > 0 ? RenewCard(_open, Renewed) : StartNews.Card() : View(Wants[0], Wants.Count - 1, Say, Was.GetValueOrDefault(Newcomer.Key(Wants[0]))), SizeToContent = SizeToContent.WidthAndHeight };
         w.Opened += (_, _) => { if (w.Screens.Primary is { } s) { var a = s.WorkingArea; w.Position = new(a.Right - (int)((w.Bounds.Width + 14) * s.Scaling), a.Bottom - (int)((w.Bounds.Height + 14) * s.Scaling)); } }; w.Show();
     }
     public static Control View(string path, int more, Action<string, Answer> say, string? was = null)

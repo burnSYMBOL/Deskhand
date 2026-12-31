@@ -40,7 +40,7 @@ final class Firewall {
         let l = Dictionary(uniqueKeysWithValues: c.map { a in let x = p.pass(a.id)!; return (a.id, x.links! - (Passes.shared.used[x.id] ?? 0)) })
         queue.async { [self] in
             asking = p.askOn && p.netOn && !Self.closed; known = Set(p.askKnown); logging = p.logOn && !Self.closed
-            held = asking ? held.filter { h in !known.contains(h) && !p.blocked.contains { $0.path == h } } : []; share()
+            held = asking ? held.filter { h in !known.contains(h) && !Self.listed(h, p.blocked) } : []; share()
             rules = r + held.map { (id: $0, prefix: $0) }; targets = [:]; young = [:]; counted = c; left = l; dh_ask_again(!c.isEmpty)
             let now = mach_absolute_time(); since = Dictionary(uniqueKeysWithValues: c.map { ($0.id, since[$0.id] ?? now) }); if c.isEmpty { sockets = [:] }
             guard !rules.isEmpty || !counted.isEmpty || asking || logging else { rest(); return }
@@ -63,7 +63,7 @@ final class Firewall {
     /// A program nobody has answered for yet: cut it off right here and ask.
     private func fresh(_ pid: pid_t) -> Bool {
         guard asking, pid > 1, pid != getpid(), let w = Newcomer.who(pid), !known.contains(w) || swapped(pid, w), !Self.matches(Bundle.main.bundlePath, w), Newcomer.isMine(pid) else { return false }
-        if Store.shared.now.blocked.contains(where: { $0.path == w }) { return false } // blocked, but online for a while
+        if Self.listed(w, Store.shared.now.blocked) { return false } // blocked, but online for a while
         if checking.contains(w) { return true }
         if held.insert(w).inserted { rules.append((id: w, prefix: w)); share() }
         if logging { Journal.shared.tried(pid) }
@@ -75,9 +75,9 @@ final class Firewall {
     /// Whether a program that may go online isn't what it was: made by someone else, or by nobody known. Only looks closer when its file has changed.
     private func swapped(_ pid: pid_t, _ w: String) -> Bool {
         let s = Makers.stamp(w); if s.isEmpty || sound[w] == s { return false }
-        guard let had = Makers.has(w) else { sound[w] = s; Makers.accept(w); return false } // seen for the first time
-        if had.stamp == s { sound[w] = s; return false }
-        func fine() -> Bool { let now = Makers.look(w, Makers.stamp(w)); guard Makers.judge(had, now) == .fine else { return false }; Makers.keep(w, now); sound[w] = now.stamp; return true }
+        guard Makers.has(w) != nil else { sound[w] = s; Makers.accept(w); return false } // seen for the first time
+        if Makers.has(w)?.stamp == s { sound[w] = s; return false }
+        func fine() -> Bool { let had = Makers.has(w), now = Makers.look(w, Makers.stamp(w)); guard Makers.judge(had, now) == .fine else { return false }; Makers.keep(w, now); sound[w] = now.stamp; return true }
         if fine() { return false }
         // It may be in the middle of an update, so it is held back right away but looked at once more before anybody is asked.
         if checking.insert(w).inserted {
@@ -85,7 +85,7 @@ final class Firewall {
             queue.asyncAfter(deadline: .now() + 1.5) { [self] in
                 checking.remove(w)
                 if fine() { held.remove(w); rules.removeAll { $0.id == w }; targets = targets.filter { $0.value.app != w }; share(); return }
-                known.remove(w); DispatchQueue.main.async { Ask.shared.wants(w, was: had.name) }
+                let was = Makers.has(w)?.name; known.remove(w); DispatchQueue.main.async { Ask.shared.wants(w, was: was) }
             }
         }
         return true
@@ -106,12 +106,25 @@ final class Firewall {
     private func rule(for pid: pid_t) -> String? { Self.app(pid, in: rules) }
     private static func app(_ pid: pid_t, in list: [(id: String, prefix: String)]) -> String? {
         if list.isEmpty { return nil }
-        let own = path(pid)
-        if let r = list.first(where: { matches(own, $0.prefix) }) { return r.id }
+        if let id = named(path(pid), in: list) { return id }
         let boss = dh_responsible(pid)
         guard boss != pid, boss > 1 else { return nil }
-        let p = path(boss)
-        return list.first { matches(p, $0.prefix) }?.id
+        return named(path(boss), in: list)
+    }
+    /// By place, or by the app's own ID, so a second copy or one that was moved counts too.
+    static func named(_ path: String, in list: [(id: String, prefix: String)]) -> String? {
+        if let r = list.first(where: { matches(path, $0.prefix) }) { return r.id }
+        guard list.contains(where: { $0.id != $0.prefix }), let a = Newcomer.app(path), let b = bundle(a) else { return nil }
+        return list.first { $0.id == b }?.id
+    }
+    private static func listed(_ path: String, _ l: [AppRef]) -> Bool { l.contains { $0.path == path || !$0.bundleID.isEmpty && $0.bundleID == bundle(path) } }
+    private static var bundles: [String: String] = [:], bundleLock = NSLock()
+    /// The ID of the app at this place. Read from disk once.
+    private static func bundle(_ app: String) -> String? {
+        bundleLock.lock(); defer { bundleLock.unlock() }
+        if let b = bundles[app] { return b }
+        guard app.hasSuffix(".app"), let b = NSDictionary(contentsOfFile: app + "/Contents/Info.plist")?["CFBundleIdentifier"] as? String, !b.isEmpty else { return nil }
+        bundles[app] = b; return b
     }
 
     /// These programs made one connection between them, by Apple's networking library.

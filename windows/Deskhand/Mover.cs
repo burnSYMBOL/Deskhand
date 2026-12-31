@@ -69,6 +69,7 @@ static class Mover
             Placed.Remove(h);
             return;
         }
+        bool full = s == Spot.NextScreen && Win.IsZoomed(h); if (full && Monitors().Count < 2) return;
         if (Win.IsZoomed(h) || Win.IsIconic(h)) { Win.ShowWindow(h, 9); Thread.Sleep(40); }
         if (s.Part() != null) Remember(h);
         var f = Win.Frame(h); var mon = Win.MonitorFromWindow(h, 2); var u = Win.Monitor(mon).Work;
@@ -83,7 +84,7 @@ static class Mover
             goal = new(x, y, x + Math.Min(t.Width, (int)(f.Width * kx)), y + Math.Min(t.Height, (int)(f.Height * ky)));
         }
         else goal = Slot(h, s, Prefs.Now.Gap);
-        Put(h, goal);
+        Put(h, goal); if (full) { Win.ShowWindow(h, 3); return; } // a full window stays full on the other display
         if (s.Part() is { } part)
         {
             // A window that refuses to get that small stays against its edge instead of hanging off the screen.
@@ -178,7 +179,7 @@ class Floating : Window
         Opened += (_, _) =>
         {
             if (!OperatingSystem.IsWindows() || TryGetPlatformHandle()?.Handle is not { } h) return;
-            Win.SetWindowLong(h, -20, Win.GetWindowLong(h, -20) | 0x08000080 | (clicks ? 0 : 0x20)); // never active, not in Alt+Tab, clicks fall through
+            Win.SetWindowLong(h, -20, Win.GetWindowLong(h, -20) | 0x08000080 | (clicks ? 0 : 0x80020)); if (!clicks) Win.SetLayeredWindowAttributes(h, 0, 255, 2); // never active, not in Alt+Tab, clicks fall through
         };
     }
     /// <summary>Exact pixels, once open: on a display with another scale the size asked for beforehand can come out wrong.</summary>
@@ -227,7 +228,7 @@ static class OtherHalf
         {
             if (_w != w) { t.Stop(); return; }
             Win.GetCursorPos(out var p);
-            bool away = Win.GetAsyncKeyState(1) < 0 && !slot.Has(p.X, p.Y) || Win.GetAsyncKeyState(0x1B) < 0;
+            bool away = Win.LeftDown && !slot.Has(p.X, p.Y) || Win.GetAsyncKeyState(0x1B) < 0;
             if (away || Environment.TickCount64 - began > 9000) { t.Stop(); w.Close(); _w = null; }
         };
         t.Start();

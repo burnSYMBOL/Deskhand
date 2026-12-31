@@ -95,9 +95,32 @@ static unsafe class Win
     [DllImport("user32")] public static extern bool CloseClipboard();
     [DllImport("user32")] public static extern bool EmptyClipboard();
     [DllImport("user32")] public static extern nint GetClipboardData(uint f);
-    [DllImport("user32")] public static extern nint SetClipboardData(uint f, nint h);
+    [DllImport("user32", SetLastError = true)] public static extern nint SetClipboardData(uint f, nint h);
     [DllImport("user32")] public static extern bool IsClipboardFormatAvailable(uint f);
     [DllImport("user32")] public static extern int CountClipboardFormats();
+    [DllImport("user32")] public static extern uint EnumClipboardFormats(uint after);
+    [DllImport("user32", CharSet = CharSet.Unicode)] static extern int GetClipboardFormatNameW(uint f, StringBuilder s, int n);
+    public static string FormatName(uint f) { if (f < 0xC000) return ""; var s = new StringBuilder(128); return GetClipboardFormatNameW(f, s, 128) > 0 ? s.ToString() : ""; }
+    [DllImport("kernel32")] public static extern nuint GlobalSize(nint h);
+    [DllImport("kernel32")] public static extern nint GlobalFree(nint h);
+    [DllImport("user32")] public static extern bool SetLayeredWindowAttributes(nint h, uint key, byte alpha, uint what);
+    [DllImport("user32")] static extern int GetSystemMetrics(int i);
+    /// <summary>Whether the main mouse button is down, also for people who swapped the two.</summary>
+    public static bool LeftDown => GetAsyncKeyState(GetSystemMetrics(23) != 0 ? 2 : 1) < 0;
+    [DllImport("kernel32", CharSet = CharSet.Unicode)] static extern int GetPackagesByPackageFamily(string family, ref uint count, char** names, ref uint size, char* text);
+    [DllImport("kernel32", CharSet = CharSet.Unicode)] static extern int GetPackagePathByFullName(string name, ref uint size, char* path);
+    /// <summary>Where the versions of a Store app are that this person has.</summary>
+    public static List<string> StoreFolders(string family)
+    {
+        uint n = 0, size = 0; var l = new List<string>(); if (GetPackagesByPackageFamily(family, ref n, null, ref size, null) != 122 || n == 0) return l; // 122: this much room is needed
+        var names = stackalloc char*[(int)n]; var text = new char[size];
+        fixed (char* t = text)
+        {
+            if (GetPackagesByPackageFamily(family, ref n, names, ref size, t) != 0) return l;
+            for (int i = 0; i < n; i++) { uint k = 1024; var p = new char[k]; fixed (char* c = p) if (GetPackagePathByFullName(new string(names[i]), ref k, c) == 0) l.Add(new string(c)); }
+        }
+        return l;
+    }
     [DllImport("user32")] public static extern uint GetClipboardSequenceNumber();
     [DllImport("kernel32")] public static extern nint GlobalAlloc(uint f, nuint n);
     [DllImport("kernel32")] public static extern nint GlobalLock(nint h);
@@ -127,30 +150,51 @@ static unsafe class Win
     public static MonitorInfo Monitor(nint m) { var i = new MonitorInfo { Size = sizeof(MonitorInfo) }; GetMonitorInfoW(m, ref i); return i; }
 }
 
-/// <summary>The clipboard, text only.</summary>
+/// <summary>The clipboard: text, and a copy of everything on it for a moment.</summary>
 static unsafe class Clip
 {
-    static bool Open() { for (int i = 0; i < 10; i++) { if (Win.OpenClipboard(0)) return true; Thread.Sleep(15); } return false; }
+    static bool Open() { for (int i = 0; i < 10; i++) { if (Win.OpenClipboard(Input.Window)) return true; Thread.Sleep(15); } return false; }
     public static bool HasSomething => Win.CountClipboardFormats() > 0;
-    /// <summary>Whether the text on it can be put back later. Pictures and files can't be.</summary>
-    public static bool Restorable => !HasSomething || Win.IsClipboardFormatAvailable(13) && !Win.IsClipboardFormatAvailable(2) && !Win.IsClipboardFormatAvailable(15);
+    const int Most = 100_000_000;
+    /// <summary>Whether this kind can be kept as plain memory. Windows makes the old kinds of pictures again from the new ones.</summary>
+    internal static bool Keeps(uint f, string name) => f is not (2 or 3 or 9 or 14) and not (>= 0x80 and <= 0x8F) and not (>= 0x200 and <= 0x3FF) && name is not ("DataObject" or "Ole Private Data");
+    /// <summary>Everything on it, to be put back later. Null when that isn't possible: files that aren't on this PC yet, or far too much.</summary>
+    public static List<(uint Kind, byte[] Data)>? Save()
+    {
+        var l = new List<(uint, byte[])>(); if (!HasSomething) return l; if (!Open()) return null;
+        try
+        {
+            long sum = 0; bool lost = false;
+            for (uint f = Win.EnumClipboardFormats(0); f != 0; f = Win.EnumClipboardFormats(f))
+            {
+                var name = Win.FormatName(f); if (name == "FileContents") return null; if (!Keeps(f, name)) { lost |= f is 3 or 14; continue; }
+                var h = Win.GetClipboardData(f); if (h == 0) continue; long n = (long)Win.GlobalSize(h); if (n == 0) continue; if ((sum += n) > Most) return null;
+                var p = Win.GlobalLock(h); if (p == 0) continue; try { l.Add((f, new Span<byte>((void*)p, (int)n).ToArray())); } finally { Win.GlobalUnlock(h); }
+            }
+            return lost && l.Count == 0 ? null : l;
+        }
+        finally { Win.CloseClipboard(); }
+    }
+    public static void Restore(List<(uint Kind, byte[] Data)> l)
+    {
+        if (!Open()) return;
+        try { Win.EmptyClipboard(); foreach (var (f, d) in l) Put(f, d); } finally { Win.CloseClipboard(); }
+    }
+    static bool Put(uint f, ReadOnlySpan<byte> d)
+    {
+        var h = Win.GlobalAlloc(2, (nuint)d.Length); if (h == 0) return false; var p = Win.GlobalLock(h); if (p == 0) { Win.GlobalFree(h); return false; }
+        d.CopyTo(new Span<byte>((void*)p, d.Length)); Win.GlobalUnlock(h); if (Win.SetClipboardData(f, h) != 0) return true; // from here on it is Windows'
+        Program.Log("Clipboard: " + Marshal.GetLastWin32Error()); Win.GlobalFree(h); return false;
+    }
     public static string? Text()
     {
         if (!Win.IsClipboardFormatAvailable(13) || !Open()) return null;
         try { var h = Win.GetClipboardData(13); if (h == 0) return null; var p = Win.GlobalLock(h); try { return Marshal.PtrToStringUni(p); } finally { Win.GlobalUnlock(h); } } finally { Win.CloseClipboard(); }
     }
-    public static void Set(string? t)
+    public static bool Set(string t)
     {
-        if (!Open()) return;
-        try
-        {
-            Win.EmptyClipboard();
-            if (t == null) return;
-            var h = Win.GlobalAlloc(2, (nuint)((t.Length + 1) * 2)); var p = (char*)Win.GlobalLock(h);
-            t.AsSpan().CopyTo(new Span<char>(p, t.Length)); p[t.Length] = '\0'; Win.GlobalUnlock(h);
-            Win.SetClipboardData(13, h);
-        }
-        finally { Win.CloseClipboard(); }
+        if (!Open()) return false;
+        try { Win.EmptyClipboard(); return Put(13, MemoryMarshal.AsBytes((t + "\0").AsSpan())); } finally { Win.CloseClipboard(); }
     }
 }
 

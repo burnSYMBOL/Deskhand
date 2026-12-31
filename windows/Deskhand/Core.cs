@@ -126,6 +126,8 @@ public sealed record AppRef(string Name, string Path)
 {
     [JsonIgnore] public string Id => Path.ToLowerInvariant();
     public bool Same(AppRef o) => Id == o.Id;
+    /// <summary>Whether this program is the app. Some apps move to a new folder with every update, so the same file name in the same app counts too.</summary>
+    public bool Is(string? exe) => exe != null && (Sys.Same(Path, exe) || Sys.Same(Sys.FileOf(Path), Sys.FileOf(exe)) && Programs.Key(Path) == Programs.Key(exe));
 }
 
 public sealed class Prefs
@@ -177,7 +179,16 @@ public sealed class Prefs
     public Pass? PassOf(AppRef a) => Passes.FirstOrDefault(p => p.App == a.Id);
     public bool IsCut(AppRef a) => Blocked.Any(b => b.Same(a)) && PassOf(a) == null;
     public void Block(AppRef a) { Passes = [.. Passes.Where(p => p.App != a.Id)]; if (!Blocked.Any(b => b.Same(a))) Blocked = [.. Blocked, a]; }
-    public void Free(AppRef a) { Passes = [.. Passes.Where(p => p.App != a.Id)]; Blocked = [.. Blocked.Where(b => !b.Same(a))]; }
+    public void Free(AppRef a) { Passes = [.. Passes.Where(p => p.App != a.Id)]; Blocked = [.. Blocked.Where(b => !b.Same(a))]; if (AskOn && Newcomer.Key(a.Path) is var k && !AskKnown.Contains(k)) AskKnown = [.. AskKnown, k]; } // that is a yes, so nobody has to ask any more
+    /// <summary>A new program that is held back until there is an answer.</summary>
+    public bool Waits(AppRef a) => AskOn && NetOn && !Blocked.Any(b => b.Same(a)) && Programs.Counts(a.Path, Sys.Windows, Environment.ProcessPath) && !AskKnown.Contains(Newcomer.Key(a.Path));
+    /// <summary>Points the lists to where updated apps are now. True when something changed.</summary>
+    public bool Follow(Func<string, string> now)
+    {
+        var was = Text(); AppRef A(AppRef a) => now(a.Path) is var p && p == a.Path ? a : a with { Path = p }; List<AppRef> L(List<AppRef> l) => [.. l.Select(A).DistinctBy(a => a.Id)];
+        Blocked = L(Blocked); SnapSkips = L(SnapSkips); BarSkips = L(BarSkips); AwakeApps = L(AwakeApps); Homes = [.. Homes.Select(h => h with { App = A(h.App) }).DistinctBy(h => h.App.Id)];
+        Layouts = [.. Layouts.Select(l => l with { Places = [.. l.Places.Select(s => s with { App = A(s.App) })] })]; return Text() != was;
+    }
     public void Let(Pass p) => Passes = [.. Passes.Where(x => x.App != p.App), p];
     public string Accent { get; set; } = Deskhand.Accent.First;
     public bool Tray { get; set; } = true;
@@ -194,7 +205,7 @@ public sealed class Prefs
         if (o.Spot is not { } s) { Layouts = [.. Layouts.Select(l => l.Id == o.Layout ? l with { Keys = c is { Empty: false } ? c : null } : l)]; return; }
         var k = new Dictionary<Spot, Combo>(Keys); if (c is { } v) k[s] = v; else k.Remove(s); Keys = k;
     }
-    public static bool Lists(List<AppRef> list, string? exe) => exe != null && list.Count > 0 && list.Any(a => a.Id == exe.ToLowerInvariant());
+    public static bool Lists(List<AppRef> list, string? exe) => exe != null && list.Count > 0 && list.Any(a => a.Is(exe));
 
     static readonly JsonSerializerOptions OneLine = new(Json) { WriteIndented = false };
     public string Text() => JsonSerializer.Serialize(this, OneLine);

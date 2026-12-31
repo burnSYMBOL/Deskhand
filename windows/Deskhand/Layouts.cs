@@ -71,7 +71,7 @@ static class Layouts
         var left = places.GroupBy(p => p.App.Id).Select(g => g.ToList()).Where(g => Arrange(g, placed) == 0).ToList();
         if (open && left.Count > 0)
         {
-            foreach (var g in left) if (!Hosted(g[0].App)) try { using var _ = Process.Start(new ProcessStartInfo(g[0].App.Path) { UseShellExecute = true, WorkingDirectory = Path.GetDirectoryName(g[0].App.Path) ?? "" }); } catch (Exception e) { Program.Log(g[0].App.Name + ": " + e.Message); }
+            foreach (var g in left) if (!Hosted(g[0].App)) try { var exe = Net.Current(g[0].App.Path); using var _ = Process.Start(new ProcessStartInfo(exe) { UseShellExecute = true, WorkingDirectory = Path.GetDirectoryName(exe) ?? "" }); } catch (Exception e) { Program.Log(g[0].App.Name + ": " + e.Message); }
             // Only while the apps that were just opened get ready, and never longer than this.
             long end = Environment.TickCount64 + 20_000; var settling = new List<(List<Spotted> G, long Until)>();
             while (Environment.TickCount64 < end && (left.Count > 0 || settling.Count > 0))
@@ -90,7 +90,7 @@ static class Layouts
     /// <summary>Returns how many windows it placed.</summary>
     static int Arrange(List<Spotted> g, Dictionary<Spotted, nint> placed)
     {
-        var all = Mover.Open(true).Where(h => Win.PathOf(Win.Pid(h))?.ToLowerInvariant() == g[0].App.Id).ToList(); if (Hosted(g[0].App)) all.RemoveAll(h => !g.Any(p => p.Title == Win.Title(h)));
+        var all = Mover.Open(true).Where(h => g[0].App.Is(Win.PathOf(Win.Pid(h)))).ToList(); if (Hosted(g[0].App)) all.RemoveAll(h => !g.Any(p => p.Title == Win.Title(h)));
         var to = Layout.Match([.. g.Select(p => p.Title)], [.. all.Select(Win.Title)]); var screens = Mover.Screens(); int n = 0;
         for (int i = 0; i < g.Count; i++)
         {

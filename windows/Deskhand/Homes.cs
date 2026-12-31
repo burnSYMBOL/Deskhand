@@ -20,7 +20,7 @@ static class Homes
         lock (Gate)
         {
             var more = l.Where(h => !_list.Any(o => o.App.Same(h.App))).ToList(); _list = l; if (l.Count == 0) { Had.Clear(); return; } if (more.Count == 0) return;
-            foreach (var h in Open()) { var pid = PidOf(h); if (PathOf(pid) is { } p && more.Any(m => Sys.Same(m.App.Path, p))) Had.TryAdd(pid, h); }
+            foreach (var h in Open()) { var pid = PidOf(h); if (PathOf(pid) is { } p && more.Any(m => m.App.Is(p))) Had.TryAdd(pid, h); }
         }
     }
     /// <summary>Another window came to the front. Only the first one of an app goes to its place: a second one opens where the app wants it.</summary>
@@ -30,7 +30,7 @@ static class Homes
         lock (Gate)
         {
             var pid = PidOf(h); if (Had.TryGetValue(pid, out var had) && (had == h || Lives(had))) return;
-            if (PathOf(pid) is not { } path || _list.FirstOrDefault(x => Sys.Same(x.App.Path, path)) is not { } home || !Fits(h)) return;
+            if (PathOf(pid) is not { } path || _list.FirstOrDefault(x => x.App.Is(path)) is not { } home || !Fits(h)) return;
             if (Had.Count > 200) foreach (var gone in Had.Where(x => !Lives(x.Value)).Select(x => x.Key).ToList()) Had.Remove(gone);
             Had[pid] = h; Put(h, home.Spot);
         }

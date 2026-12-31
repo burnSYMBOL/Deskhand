@@ -89,7 +89,7 @@ public static class Passes
     static List<int> Running(string exe)
     {
         var l = new List<int>();
-        foreach (var p in Process.GetProcessesByName(Path.GetFileNameWithoutExtension(exe))) { using (p) if (string.Equals(Win.PathOf((uint)p.Id), exe, StringComparison.OrdinalIgnoreCase)) l.Add(p.Id); }
+        foreach (var p in Process.GetProcessesByName(Path.GetFileNameWithoutExtension(exe))) { using (p) if (new AppRef("", exe).Is(Win.PathOf((uint)p.Id))) l.Add(p.Id); }
         l.Sort(); return l;
     }
     /// <summary>Every connection the app's programs have open right now, each with a name of its own.</summary>

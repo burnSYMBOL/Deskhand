@@ -11,7 +11,7 @@ struct InternetPage: View {
     private let timer = Timer.publish(every: 1, on: .main, in: .common).autoconnect()
 
     private func isBlocked(_ a: AppRef) -> Bool { store.p.isCut(a) }
-    private func flip(_ a: AppRef) { if isBlocked(a) { store.p.free(a) } else { store.p.block(a) } }
+    private func flip(_ a: AppRef) { if isBlocked(a) || store.p.waits(a) { store.p.free(a) } else { store.p.block(a) } }
     /// Apps on the map: every blocked one first, then the ones moving the most data.
     private var onMap: [AppRef] {
         let busy = traffic.apps.values.filter { t in !store.p.blocked.contains { $0.id == t.ref.id } }.sorted { $0.total > $1.total }.map(\.ref)
@@ -31,9 +31,10 @@ struct InternetPage: View {
                 Picker("Show", selection: $view) { Text("Map").tag(0); Text("Connections").tag(1); Text("Log").tag(2) }.pickerStyle(.segmented).labelsHidden().fixedSize()
                 Spacer()
                 Toggle("Ask before a new app goes online", isOn: Binding(get: { store.p.askOn }, set: { on in if on { store.p.askKnown = Newcomer.present() }; store.p.askOn = on })).toggleStyle(.switch).tint(.brand).controlSize(.small).font(.system(size: 12.5)).disabled(!store.p.netOn)
-                    .help("A new app is cut off at its first try and stays offline until you answer")
+                    .help(Reports.allowed ? "A new app is cut off at its first try and stays offline until you answer" : "This account isn't an administrator, so macOS doesn't report every connection and some new apps get online without a question")
                 if store.p.askOn { Menu { Button("Ask about the apps I already have too") { store.p.askKnown = [] }; Button("Only ask about apps that are new from now on") { store.p.askKnown = Newcomer.present() } } label: { Image(systemName: "ellipsis.circle") }.menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize().accessibilityLabel("Options for asking") }
             }
+            if store.p.askOn, !Reports.allowed { Notice(symbol: "exclamationmark.triangle", text: "Some new apps get online without a question. macOS only reports every connection to administrators, and this account isn't one.") }
             if view == 2 { JournalView(flip: flip) } else if view == 1 { LinkTable(links: traffic.links, flip: flip, custom: { choosing = $0 }) } else { HStack(spacing: 14) {
                 VStack(spacing: 0) {
                     NetMap(apps: onMap, traffic: traffic.apps, blocked: store.p.netOn ? Set(store.p.cut().map(\.id)) : [], history: traffic.history, flip: flip, custom: { choosing = $0 })
@@ -59,17 +60,18 @@ struct InternetPage: View {
             ScrollView {
                 LazyVStack(spacing: 0) {
                     ForEach(listed) { a in
-                        let off = isBlocked(a), t = traffic.apps[a.id], pass = store.p.pass(a.id)
+                        let cut = isBlocked(a), waits = store.p.waits(a), off = cut || waits, t = traffic.apps[a.id], pass = store.p.pass(a.id)
                         HStack(spacing: 10) {
                             Image(nsImage: a.icon).resizable().frame(width: 26, height: 26).saturation(off ? 0.1 : 1)
                             VStack(alignment: .leading, spacing: 1) {
                                 Text(a.name).font(.system(size: 12.5, weight: .medium)).lineLimit(1)
-                                if off { Text(stops(a)).font(.system(size: 11)).foregroundStyle(Color.stop) }
+                                if waits { Text("Waits for your answer").font(.system(size: 11)).foregroundStyle(Color.stop) }
+                                else if cut { Text(stops(a)).font(.system(size: 11)).foregroundStyle(Color.stop) }
                                 else if let pass { Text(pass.text(used: side.facts.used[pass.id] ?? 0)).font(.system(size: 11)).monospacedDigit().foregroundStyle(Color.warn).lineLimit(1) }
                                 else if let t, t.down + t.up > 1 { Text("↓ \(Traffic.rate(t.down))  ↑ \(Traffic.rate(t.up))").font(.system(size: 11)).monospacedDigit().foregroundStyle(.secondary).lineLimit(1) }
                             }
                             Spacer(minLength: 4)
-                            if off || pass != nil {
+                            if cut || pass != nil {
                                 Menu { PassItems(app: a) { choosing = $0 } } label: { Image(systemName: "clock").font(.system(size: 13)).foregroundStyle(pass != nil ? Color.warn : .secondary) }
                                     .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize().help("Let \(a.name) online for a while").accessibilityLabel("Let \(a.name) online for a while")
                             }

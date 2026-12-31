@@ -88,13 +88,17 @@ public sealed class App : Application
             return;
         }
         Prefs.Load(); Paint();
+        if (OperatingSystem.IsWindows() && Prefs.Now.AskKnown.Any(k => Sys.Has(k, @"\steamapps"))) { var games = Newcomer.Games(Prefs.Now.AskKnown, d => { try { return Directory.GetDirectories(d); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return []; } }); if (games.Count != Prefs.Now.AskKnown.Count || !games.SequenceEqual(Prefs.Now.AskKnown)) Prefs.Set(p => p.AskKnown = games); }
         bool left = Prefs.Now.Passes.Count > 0; if (left) Prefs.Set(p => p.Passes = []);
         Prefs.Changed += Passes.Update; Prefs.Changed += SeamDrag.Changed;
         Prefs.Changed += Ask.Update; Prefs.Changed += Journal.Update; Journal.Update(); Prefs.Changed += BatteryUse.Update; BatteryUse.Update(); life.Exit += (_, _) => { Journal.Finish(); BatteryUse.Finish(); };
         // Deskhand was stopped before it could block these again, or programs were left waiting for an answer, or it has to watch for new ones.
-        Task.Run(async () => { if ((left || Prefs.Now.AskOn || Prefs.Now.LogOn || Net.Left()) && await Net.Apply() is { } no) { Program.Log(no); Side.Trouble = Prefs.Now.AskOn ? "Nobody is watching for new apps. " + no : Prefs.Now.LogOn ? "The log isn't running. " + no : no; Side.Tell(); } });
+        Task.Run(async () => { if ((left || Prefs.Now.AskOn || Prefs.Now.LogOn || Net.Left()) && await Net.Apply() is { } no) { Program.Log(no); Side.Trouble = Prefs.Now.AskOn ? "Nobody is watching for new apps. " + no : Prefs.Now.LogOn ? "The log isn't running. " + no : no; Side.Tell(); }
+            if (Prefs.Now is var had && Prefs.Parse(had.Text()).Follow(Net.Current)) await Dispatcher.UIThread.InvokeAsync(() => Prefs.Set(p => p.Follow(Net.Current)));
+            await Net.Renew(); });
+        Prefs.Changed += Net.Watch; Net.Watch(); Woke.Listen();
         if (StartUp.On) StartUp.Set(true); // the program may have been moved since
-        Updater.Clean(); Prefs.Changed += Homes.Update; Homes.Update(); Prefs.Changed += StartNews.Update; StartNews.Update(); Prefs.Changed += AwakeApps.Update; AwakeApps.Update(); Awake.Resume();
+        Updater.Clean(); Prefs.Changed += Homes.Update; Homes.Update(); Prefs.Changed += StartNews.Update; StartNews.Update(); Prefs.Changed += AwakeApps.Update; Awake.Resume(); AwakeApps.Update();
         Input.Start(); SeamDrag.Changed(); Tray(); Prefs.Changed += Tray; Awake.Changed += () => Dispatcher.UIThread.Post(Tray);
         bool screen = Prefs.Now.AwakeScreen; Prefs.Changed += () => { if (screen != Prefs.Now.AwakeScreen) { screen = Prefs.Now.AwakeScreen; Awake.Again(); } };
         new Thread(() => { while (Program.ShowSignal!.WaitOne()) Dispatcher.UIThread.Post(() => Open()); }) { IsBackground = true }.Start();

@@ -81,9 +81,9 @@ final class Ask: ObservableObject {
     func starts(_ l: [StartNews.Item]) { if news != l { news = l; show() } }
     func start(_ id: String, keep: Bool) {
         guard let i = news.firstIndex(where: { $0.id == id }) else { return }
-        if keep { news.remove(at: i); show(); return }
+        if keep { StartNews.shared.settled(news[i].job); news.remove(at: i); show(); return }
         news[i].busy = true; news[i].trouble = nil; show()
-        StartNews.off(news[i].job) { no in if let i = self.news.firstIndex(where: { $0.id == id }) { if no == nil { self.news.remove(at: i) } else { self.news[i].busy = false; self.news[i].trouble = no } }; self.show() }
+        StartNews.off(news[i].job) { no in if let i = self.news.firstIndex(where: { $0.id == id }) { if no == nil { StartNews.shared.settled(self.news[i].job); self.news.remove(at: i) } else { self.news[i].busy = false; self.news[i].trouble = no } }; self.show() }
     }
     /// `was` is who made it before, when that has changed.
     func wants(_ path: String, was: String? = nil) {
@@ -98,7 +98,8 @@ final class Ask: ObservableObject {
         wants.removeAll { $0.path == path }
         switch a {
         case .later: later.insert(path)
-        case .allow: later.remove(path); Makers.accept(path); if !Store.shared.p.askKnown.contains(path) { Store.shared.p.askKnown.append(path) }
+        case .allow: // first who made it, then the yes, or its next try would bring the same question again
+            later.insert(path); Makers.accept(path) { DispatchQueue.main.async { self.later.remove(path); if !Store.shared.p.askKnown.contains(path) { Store.shared.p.askKnown.append(path) } } }
         case .block: var p = Store.shared.p; if !p.askKnown.contains(path) { p.askKnown.append(path) }; p.block(AppRef(url: URL(fileURLWithPath: path))); Store.shared.p = p
         }
         show()

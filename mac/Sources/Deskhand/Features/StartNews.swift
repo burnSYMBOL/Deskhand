@@ -30,11 +30,13 @@ final class StartNews {
     /// On the queue. The first time everything counts as known.
     private func look() {
         let all = Launch.files(service: false) + Launch.files(service: true), had = Store.defaults.stringArray(forKey: "startKnown").map(Set.init)
-        let new = had.map { Self.fresh(all, known: $0) } ?? [], keys = (had ?? []).union(all.map(Self.key))
+        let new = had.map { Self.fresh(all, known: $0) } ?? [], keys = (had ?? []).union(Set(all.map(Self.key)).subtracting(new.map(Self.key))) // one without an answer is told about again after a restart
         if keys != had { Store.defaults.set(keys.sorted(), forKey: "startKnown") }
         let made = new.map { Item(job: $0, maker: Maker.of($0.app?.path ?? $0.program, again: true)) }, there = Set(all.map(\.id))
-        DispatchQueue.main.async { Ask.shared.starts(Ask.shared.news.filter { n in there.contains(n.id) && !made.contains { $0.id == n.id } } + made) }
+        DispatchQueue.main.async { let old = Ask.shared.news.filter { n in there.contains(n.id) && (n.busy || n.trouble != nil || !made.contains { $0.id == n.id }) }; Ask.shared.starts(old + made.filter { n in !old.contains { $0.id == n.id } }) }
     }
+    /// There was an answer.
+    func settled(_ j: Launch.Job) { queue.async { Store.defaults.set(Set(Store.defaults.stringArray(forKey: "startKnown") ?? []).union([Self.key(j)]).sorted(), forKey: "startKnown") } }
 
     /// Off means off for good, as on the Startup page, where it can be turned on again. A service needs the password of the Mac.
     static func off(_ j: Launch.Job, done: @escaping (String?) -> Void) {

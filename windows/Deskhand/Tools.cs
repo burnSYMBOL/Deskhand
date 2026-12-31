@@ -20,7 +20,7 @@ public sealed partial class MainWindow
             Ui.CardOf(Ui.Line2("For how long", null, Ui.Pick("For how long", [.. list.Select(Awake.Label)], list.IndexOf(now), i => { Set(p => p.AwakeMinutes = list[i]); if (WindowSide.Facts.Awake) WindowSide.Send("awake", list[i].ToString()); })),
                 Ui.Option("Keep the screen on too", null, Prefs.Now.AwakeScreen, v => Set(p => p.AwakeScreen = v))),
             Ui.T("Stay awake while these are open", 13, FontWeight.SemiBold), AppList(Prefs.Now.AwakeApps, (p, l) => p.AwakeApps = l, "Add an app such as Blender, HandBrake or Unity, and the PC stays awake until you close it."),
-            Ui.Note("Also in the menu of Deskhand's icon by the clock. Closing the lid of a laptop still puts it to sleep."));
+            Ui.Note("Also in the menu of Deskhand's icon by the clock. Closing the lid of a laptop still puts it to sleep. With the screen allowed to turn off, many newer laptops also fall asleep on battery, and no app can stop that."));
     }
 
     // ---- Startup items, processes, services ----

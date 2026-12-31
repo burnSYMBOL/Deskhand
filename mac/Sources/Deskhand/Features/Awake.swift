@@ -26,9 +26,9 @@ final class Awake {
     var open: () -> [(id: String?, path: String?)] = { NSWorkspace.shared.runningApplications.filter { !$0.isTerminated }.map { ($0.bundleIdentifier, $0.bundleURL?.path) } }
 
     /// 0 minutes is until it is turned off.
-    func start(_ minutes: Int) { set(true, minutes > 0 ? Date().addingTimeInterval(Double(minutes) * 60) : nil, now.apps) }
+    func start(_ minutes: Int) { set(true, minutes > 0 ? Date().addingTimeInterval(Double(minutes) * 60) : nil, now.apps); remember() }
     /// Also lets it sleep while the apps that hold it now stay open.
-    func stop() { excused.formUnion(holding().map(\.id)); set(false, nil, []) }
+    func stop() { excused.formUnion(holding().map(\.id)); set(false, nil, []); remember() }
     /// Whether the screen stays on too has changed.
     func again() { if now.any { hold() } }
     /// An app was opened or quit, or the list changed. macOS says so, nothing looks by itself.
@@ -45,14 +45,13 @@ final class Awake {
         let held = now.any; now = next
         end?.cancel(); end = nil
         if let u = until {
-            let t = DispatchSource.makeTimerSource(queue: .main); t.schedule(wallDeadline: .now() + max(0, u.timeIntervalSinceNow), leeway: .seconds(1)); t.setEventHandler { [weak self] in if let s = self { s.set(false, nil, s.now.apps) } }
+            let t = DispatchSource.makeTimerSource(queue: .main); t.schedule(wallDeadline: .now() + max(0, u.timeIntervalSinceNow), leeway: .seconds(1)); t.setEventHandler { [weak self] in if let s = self { s.set(false, nil, s.now.apps); s.remember() } }
             t.resume(); end = t
         }
         if now.any || held { hold() }
-        remember()
         Side.shared.tell(); AppDelegate.shared.updateMenu(); Cup.shared.update()
     }
-    /// What the user turned on outlasts Deskhand: an update or a restart of the Mac must not end it unnoticed. Only turning it off or its end time does.
+    /// What the user turned on outlasts Deskhand: an update or a restart of the Mac must not end it unnoticed. Only turning it off or its end time does, and never an app that opens or quits.
     private func remember() {
         if now.on, let d = try? JSONEncoder().encode(State(on: true, until: now.until)) { Store.defaults.set(d, forKey: Self.key) } else { Store.defaults.removeObject(forKey: Self.key) }
     }

@@ -231,7 +231,7 @@ public sealed partial class MainWindow : Window
     }
 
     // ---- Internet ----
-    static bool Off(AppRef a) => Prefs.Now.IsCut(a);
+    static bool Off(AppRef a) => Prefs.Now.IsCut(a) || Prefs.Now.Waits(a);
     void Flip(AppRef a) { bool off = Off(a); _ = ApplyNet(p => { if (off) p.Free(a); else p.Block(a); }); }
     /// <summary>Changes the list, then the firewall. If Windows says no, the list goes back, so the page never claims a block that isn't there.</summary>
     async Task ApplyNet(Action<Prefs>? change)
@@ -254,7 +254,7 @@ public sealed partial class MainWindow : Window
         var P = Prefs.Now; var top = Ui.Col(12, Head("Internet", "See what's online. Cut an app off, or let it back on."));
         if (_netTrouble != null) top.Children.Add(Ui.Notice("alert", _netTrouble, Ui.Warn));
         else if (_fwOff && P.NetOn && P.Blocked.Count > 0) top.Children.Add(Ui.Notice("alert", "Windows Firewall is off, so nothing is really blocked.", Ui.Warn, "Open settings", () => Launch("windowsdefender://network/")));
-        else if (_stale) top.Children.Add(Ui.Notice("info", "A blocked app was updated, so its block needs renewing.", Ui.Warn, "Renew", () => _ = ApplyNet(null)));
+        else if (_stale) top.Children.Add(Ui.Notice("info", "A blocked app was updated, so its block needs renewing.", Ui.Warn, "Renew", () => _ = ApplyNet(_ => { })));
         else if (_offerOnce && !Once.On && (P.AskOn || P.LogOn)) top.Children.Add(Ui.Notice("info", _onceBusy ? "One moment…" : "Windows will ask for permission each time Deskhand opens.", Ui.Brand, "Ask only once", () => _ = TurnOnce(true)));
         else if (!P.NetOn) top.Children.Add(Ui.Notice("globe", "Blocking is off. Every app can use the internet.", Ui.Warn));
         else if (P.Blocked.Count == 0) top.Children.Add(Ui.Notice("info", "Windows asks for permission the first time you block an app. Blocks stay in place even when Deskhand is closed.", Ui.Brand));
@@ -301,7 +301,7 @@ public sealed partial class MainWindow : Window
         _downText!.Text = $"↓ {Traffic.Rate(last.Down)} down"; _upText!.Text = $"↑ {Traffic.Rate(last.Up)} up"; _speed!.InvalidateVisual();
         if (Environment.TickCount64 - _ranAt > 5000) { _ranAt = Environment.TickCount64; _running = Traffic.Running(); }
         var apps = P.Blocked.Concat(seen.Values.Select(e => e.App)).Concat(_running).DistinctBy(a => a.Id).Where(a => a.Name.Contains(_find.Trim(), StringComparison.CurrentCultureIgnoreCase)).OrderBy(a => a.Name, StringComparer.CurrentCultureIgnoreCase).ToList();
-        string N(AppRef a) => Off(a) ? "Blocked" : P.PassOf(a) is { } ps ? ps.Text(WindowSide.Facts.Used.GetValueOrDefault(ps.Id)) : seen.TryGetValue(a.Id, out var e) && e.Links > 0 ? e.Links == 1 ? "1 connection" : e.Links + " connections" : "";
+        string N(AppRef a) => P.Waits(a) ? "Waits for your answer" : Off(a) ? "Blocked" : P.PassOf(a) is { } ps ? ps.Text(WindowSide.Facts.Used.GetValueOrDefault(ps.Id)) : seen.TryGetValue(a.Id, out var e) && e.Links > 0 ? e.Links == 1 ? "1 connection" : e.Links + " connections" : "";
         var key = string.Join("|", apps.Select(a => a.Id + N(a))) + _netBusy + Ui.Dark;
         if (key == _shown && _netList.Children.Count > 0) return; // nothing changed: don't pull the list out from under the cursor
         _shown = key; _netList.Children.Clear();
@@ -317,7 +317,7 @@ public sealed partial class MainWindow : Window
     /// <summary>The menu with ways to let a blocked app online for a while. Null for an app that isn't blocked.</summary>
     Button? Clock(AppRef a)
     {
-        var pass = Prefs.Now.PassOf(a); if (!Off(a) && pass == null) return null;
+        var pass = Prefs.Now.PassOf(a); if (!Prefs.Now.IsCut(a) && pass == null) return null;
         Button b = null!;
         b = Ui.Plain(Ui.Icon("clock", 15, Ui.B(pass != null ? Ui.Warn : Ui.Soft), 2), $"Let {a.Name} online for a while", () =>
         {
@@ -371,10 +371,10 @@ public sealed partial class MainWindow : Window
     }
     async Task Put(Prefs p, bool login)
     {
-        var (blocked, on) = (Prefs.Now.Blocked, Prefs.Now.NetOn);
+        var (blocked, on, ask, known) = (Prefs.Now.Blocked, Prefs.Now.NetOn, Prefs.Now.AskOn, Prefs.Now.AskKnown);
         if (p.AskOn && p.AskKnown.Count == 0) p.AskKnown = await Task.Run(Newcomer.Present); // the programs on this PC, not on the one the file came from
         Prefs.Take(p); if (login != StartUp.On) StartUp.Set(login);
-        if (OperatingSystem.IsWindows()) { _netBusy = true; var no = await Task.Run(Net.Apply); _netBusy = false; if (no != null) { _fileTrouble = "Everything was restored except which apps are blocked. " + no; Set(x => { x.Blocked = blocked; x.NetOn = on; x.LogOn = false; }); } }
+        if (OperatingSystem.IsWindows()) { _netBusy = true; var no = await Task.Run(Net.Apply); _netBusy = false; if (no != null) { _fileTrouble = "Everything was restored except which apps are blocked, asking about new apps and the log. " + no; Set(x => { x.Blocked = blocked; x.AskOn = ask; x.AskKnown = known; x.NetOn = on; x.LogOn = false; }); } }
     }
 
     Control GeneralPage()

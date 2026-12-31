@@ -78,6 +78,12 @@ enum Checks {
             Store.defaults.set(try? JSONEncoder().encode(Awake.State(on: true, until: Date().addingTimeInterval(-5))), forKey: key); a.resume(); ok(!a.now.any && !held() && saved() == nil, "but not when its time is up")
             Store.defaults.set(Data("x".utf8), forKey: key); a.resume(); ok(!a.now.any, "a damaged note does nothing"); Store.defaults.removeObject(forKey: key); a.resume(); ok(!a.now.any, "off stays off")
         }
+        do { // turned on by hand, and a listed app is open when Deskhand starts
+            let a = Awake.shared, was = Store.shared.p, real = a.open; a.open = { [("b", nil)] }; defer { a.open = real; Store.shared.p = was; a.apps() }
+            a.start(0); let note = Store.defaults.data(forKey: Awake.key); a.stop(); Store.defaults.set(note, forKey: Awake.key)
+            Store.shared.p.awakeApps = [AppRef(name: "Blender", path: "/B.app", bundleID: "b")]; a.open = { [] }; a.apps(); a.open = { [("b", nil)] }; a.apps(); a.resume()
+            ok(a.now.on && a.now.apps == ["Blender"], "an open app doesn't make it forget"); a.open = { [] }; a.apps(); ok(a.now.on && held() && Store.defaults.data(forKey: Awake.key) != nil, "nor does its end"); a.stop()
+        }
         do { // while apps are open
             var open: [(id: String?, path: String?)] = []; let a = Awake.shared, was = Store.shared.p, real = a.open; a.open = { open }; defer { a.open = real; Store.shared.p = was; a.apps() }
             Store.shared.p.awakeApps = [AppRef(name: "Blender", path: "/B.app", bundleID: "b"), AppRef(name: "Unity", path: "/U.app", bundleID: "u")]
@@ -127,6 +133,9 @@ enum Checks {
         if let a = Uninstall.apps(in: [dir]).first(where: { $0.bundleID == tag }) {
             let l = Uninstall.leftovers(of: a, among: [a], in: Uninstall.places(home: home).filter { $0.path.hasPrefix(home.path) })
             ok(l.map(\.url.lastPathComponent).sorted() == ["Lamp\(getpid())", "lamp\(getpid())", "\(tag).plist"].sorted(), "finds exactly its files: \(l.map(\.url.path))"); ok(l.filter { !$0.sure }.map(\.url.lastPathComponent) == ["Lamp\(getpid())"] && l.allSatisfy { $0.size ?? 0 > 0 }, "the guess is marked, sizes are known")
+            var copy = a; copy.url = dir.appendingPathComponent("old/Lamp.app"); let two = Uninstall.leftovers(of: a, among: [a, copy], in: Uninstall.places(home: home).filter { $0.path.hasPrefix(home.path) })
+            ok(two.count >= 2 && two.allSatisfy { !$0.sure }, "with a second copy its files stay unless ticked")
+            let rule = [(id: tag, prefix: "/Applications/Lamp.app")]; ok(Firewall.named(a.url.path + "/Contents/MacOS/Lamp", in: rule) == tag && Firewall.named("/Applications/Lamp.app/Contents/x", in: rule) == tag && Firewall.named("/Applications/Other.app/Contents/x", in: rule) == nil && Firewall.named(a.url.path + "/Contents/MacOS/Lamp", in: [(id: "/usr/x", prefix: "/usr/x")]) == nil, "a copy somewhere else is blocked too")
             let extra = real.appendingPathComponent(tag); try? fm.createDirectory(at: extra, withIntermediateDirectories: true); var asked = 0
             let d = Uninstall.remove(a, [extra, URL(fileURLWithPath: "/etc/hosts")], ask: { _, _ in asked += 1; return nil })
             ok(d.moved.count == 2 && !fm.fileExists(atPath: a.url.path) && !fm.fileExists(atPath: extra.path) && d.left.map(\.path) == ["/etc/hosts"] && asked == 0, "moved to the Trash, nothing else: \(d)"); ok(d.moved.allSatisfy { fm.fileExists(atPath: $0.to.path) }, "and still there")
@@ -162,6 +171,7 @@ enum Checks {
         Wheel.turn(e)
         ok(e.getIntegerValueField(.scrollWheelEventDeltaAxis1) == 3, "wheel lines turned"); ok(e.getIntegerValueField(.scrollWheelEventPointDeltaAxis1) == -p0, "wheel points turned"); ok(abs(e.getDoubleValueField(.scrollWheelEventFixedPtDeltaAxis1) + f0) < 0.01, "wheel fraction turned")
 
+        do { var w = Prefs(); let x = AppRef(name: "X", path: "/X.app", bundleID: "x"); w.askOn = true; w.block(x); w.free(x); ok(w.askKnown == ["/X.app"] && w.blocked.isEmpty, "letting an app online answers the question"); w = Prefs(); w.free(x); ok(w.askKnown.isEmpty && !w.waits(x), "and is noted only while asking"); w.askOn = true; ok(w.waits(x) && !w.waits(AppRef(name: "S", path: "/System/Applications/Mail.app", bundleID: "m")), "a new app shows as waiting"); w.block(x); ok(!w.waits(x) && w.isCut(x), "and as blocked after a no") }
         func sel(_ t: String, edit: Bool = false) -> Selection { Selection(text: t, frame: .zero, editable: edit, element: nil) }
         ok(sel("https://example.com/a?b=1").link != nil && sel("example.com").link != nil, "links found"); ok(sel("hello there").link == nil && sel("hello").link == nil, "plain text is no link")
         ok(TextBar.buttons(for: sel("hi"), canPaste: true).map(\.id) == ["copy", "search", "translate"], "read-only text: no cut or paste")

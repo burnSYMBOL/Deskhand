@@ -141,7 +141,9 @@ macOS only lets apps move windows and read selected text with that permission. W
 - **Blocking on the Mac:** can't stop programs that run as the system itself.
 - **A set number of connections:** exact on the Mac. A web page often opens more than one, so 6 connections can mean fewer than 6 pages. On Windows the connection that goes over the limit can start before it is cut.
 - **Updates:** on a Mac an update must carry the same signature as the app you have. The Windows file has no signature, so there Deskhand compares it with the fingerprint GitHub shows.
-- **Ask first:** only holds new apps back while Deskhand is open. An app's first try fails, so it may need a second one. On Windows, asking and the log need permission each time Deskhand starts, unless you turn on **Ask for permission only once**.
+- **Updates of blocked apps on Windows:** some apps move to a new folder when they update. Deskhand then blocks the new version too, or asks you first if Windows wants permission. Until then it can get online.
+- **Ask first:** on a Mac it needs an administrator account to catch every app. It only holds new apps back while Deskhand is open. An app's first try fails, so it may need a second one. On Windows, asking and the log need permission each time Deskhand starts, unless you turn on **Ask for permission only once**.
+- **Several people on one PC:** each person's Deskhand only changes its own blocks, but Windows applies a block to everyone who uses the PC.
 - **Changed maker:** compares with the last time Deskhand saw the app, so it can't tell about a change from before. An app can get out for a moment on Windows before it is cut off.
 - **Startup notes:** the Mac shows its own note for login items, so Deskhand only tells about background programs. On Windows, scheduled tasks aren't covered.
 - **Log:** on a Mac, very short connections can be listed without an address.
@@ -154,7 +156,7 @@ macOS only lets apps move windows and read selected text with that permission. W
 <summary><b>How do I remove it?</b></summary>
 <br>
 
-**Mac:** switch off **Open when I log in** and **Keep blocking apps when Deskhand is closed**, quit it, and move it to the Trash. Its files are in `~/Library/Application Support/Deskhand`.
+**Mac:** switch off **Open when I log in** and **Keep blocking apps when Deskhand is closed**. If you gave your password for a charge limit, click **Remove** on the Battery page. If you use the black menu bar, switch it off and visit each of your desktops once, so each gets its own picture back. Then quit Deskhand and move it to the Trash. Its files are in `~/Library/Application Support/Deskhand`.
 **Windows:** let blocked apps back on, switch off **Open when I sign in** and **Ask for permission only once**, then quit it and delete the `.exe` and `%APPDATA%\Deskhand`.
 
 </details>

@@ -19,12 +19,60 @@ static class Net
     public static List<string> Programs(string exe)
     {
         var all = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { exe };
-        if (Deskhand.Programs.Folder(exe) is { } dir)
-            try { foreach (var f in Directory.EnumerateFiles(dir, "*.exe", new EnumerationOptions { RecurseSubdirectories = true, MaxRecursionDepth = 6, IgnoreInaccessible = true }).Take(300)) all.Add(f); } catch (IOException) { }
+        bool game = Sys.Has(exe, @"\steamapps\");
+        foreach (var dir in Folders(exe))
+            try { foreach (var f in Directory.EnumerateFiles(dir, "*.exe", new EnumerationOptions { RecurseSubdirectories = true, MaxRecursionDepth = 6, IgnoreInaccessible = true }).Where(f => game || !Sys.Has(f, @"\steamapps\")).Take(300)) all.Add(f); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { } // blocking Steam doesn't block its games
         return [.. all];
     }
+    /// <summary>Where an app's programs are. One from the Store gets a new folder with every update, and only Windows knows which.</summary>
+    static List<string> Folders(string exe)
+    {
+        var l = new List<string>(); if (Deskhand.Programs.Folder(exe) is { } dir) l.Add(dir);
+        if (OperatingSystem.IsWindows() && Deskhand.Programs.Key(exe) is var k && k.StartsWith("store:")) try { l.AddRange(Win.StoreFolders(k[6..])); } catch (Exception e) { Program.Log("Store app: " + e.Message); }
+        return [.. l.Distinct(StringComparer.OrdinalIgnoreCase)];
+    }
+    /// <summary>Where a program is now, if an update has moved it. The same path when nothing better is known.</summary>
+    public static string Current(string exe) => File.Exists(exe) ? exe : Programs(exe).Where(f => Sys.Same(Sys.FileOf(f), Sys.FileOf(exe)) && File.Exists(f)).OrderByDescending(f => File.GetLastWriteTimeUtc(f)).FirstOrDefault() ?? exe;
+
+    // ---- Blocked apps that were updated ----
+    static readonly Dictionary<string, FileSystemWatcher> Watched = new(StringComparer.OrdinalIgnoreCase); static HashSet<string> _store = []; static readonly HashSet<string> StoreSeen = new(StringComparer.OrdinalIgnoreCase);
+    static readonly Timer Soon = new(_ => _ = Renew());
+    /// <summary>After any change of the settings. Windows says when a program appears in the folder of a blocked app, so nothing is looked at in between.</summary>
+    public static void Watch()
+    {
+        if (!OperatingSystem.IsWindows()) return;
+        var l = Prefs.Now.NetOn ? Prefs.Now.Blocked : []; _store = [.. l.Select(a => Deskhand.Programs.Key(a.Path)).Where(k => k.StartsWith("store:"))];
+        var want = l.Where(a => !Deskhand.Programs.Key(a.Path).StartsWith("store:")).Select(a => Deskhand.Programs.Folder(a.Path)).OfType<string>().ToHashSet(StringComparer.OrdinalIgnoreCase);
+        lock (Watched)
+        {
+            foreach (var k in Watched.Keys.Where(k => !want.Contains(k)).ToList()) { Watched[k].Dispose(); Watched.Remove(k); }
+            foreach (var d in want.Where(d => !Watched.ContainsKey(d) && Directory.Exists(d)))
+                try
+                {
+                    var f = new FileSystemWatcher(d) { NotifyFilter = NotifyFilters.FileName | NotifyFilters.DirectoryName, IncludeSubdirectories = true }; f.Filters.Add("*.exe"); f.Filters.Add("app-*");
+                    void Hit() => Soon.Change(5000, Timeout.Infinite); // once the update is done
+                    f.Created += (_, _) => Hit(); f.Renamed += (_, _) => Hit(); f.Error += (_, _) => Hit(); f.EnableRaisingEvents = true; Watched[d] = f;
+                }
+                catch (Exception e) when (e is IOException or ArgumentException or UnauthorizedAccessException) { Program.Log("Watching " + d + ": " + e.Message); }
+        }
+    }
+    /// <summary>Another window came to the front. The folder of Store apps can't be watched, so their updates show here.</summary>
+    public static void Front(nint h) { if (_store.Count == 0 || Win.PathOf(Win.Pid(h)) is not { } p || !_store.Contains(Deskhand.Programs.Key(p))) return; lock (StoreSeen) if (!StoreSeen.Add(p)) return; Soon.Change(0, Timeout.Infinite); }
+    /// <summary>Blocked apps with a program that Windows Firewall doesn't stop.</summary>
+    internal static List<AppRef> Open(Prefs p, HashSet<string> have) => !p.NetOn ? [] : [.. p.Blocked.Where(a => p.PassOf(a) == null && Rules(a).Any(r => !have.Contains(r.Path)))];
+    /// <summary>Blocks the new programs of updated apps as well. Without a question where that is possible, and otherwise the user is told first.</summary>
+    public static async Task Renew()
+    {
+        if (!OperatingSystem.IsWindows() || Active() is not { } have) return;
+        var open = Open(Prefs.Now, have); if (open.Count == 0) { Avalonia.Threading.Dispatcher.UIThread.Post(() => Ask.Renew([])); return; }
+        if (_pipe is { IsConnected: true } || Deskhand.Once.On && Deskhand.Once.Current(HelperService.Copy)) { if (await Apply() is { } no) { Side.Trouble = no; Side.Tell(); } }
+        else Avalonia.Threading.Dispatcher.UIThread.Post(() => Ask.Renew(open));
+    }
+    /// <summary>The mark of the person who uses this Deskhand, at the end of each rule.</summary>
+    static readonly string Me = "u-" + Deskhand.Programs.Mark(OperatingSystem.IsWindows() ? System.Security.Principal.WindowsIdentity.GetCurrent().User?.Value ?? Environment.UserName : Environment.UserName);
+
     public static List<Rule> Wanted(Prefs p, bool all = false) => !p.NetOn ? [] : p.Blocked.Where(a => all || p.PassOf(a) == null).SelectMany(Rules).DistinctBy(r => r.Path.ToLowerInvariant()).ToList();
-    static List<Rule> Rules(AppRef a) => [.. Programs(a.Path).Select(x => new Rule($"Deskhand: {a.Name} ({System.IO.Path.GetFileName(x)}) {Deskhand.Programs.Mark(x)}", x))];
+    static List<Rule> Rules(AppRef a) => [.. Programs(a.Path).Select(x => new Rule($"Deskhand: {a.Name} ({System.IO.Path.GetFileName(x)}) {Deskhand.Programs.Mark(x)} {Me}", x))];
 
     /// <summary>What Windows Firewall has now. Reading needs no special rights. Null when it can't be read.</summary>
     public static HashSet<string>? Active()
@@ -32,7 +80,7 @@ static class Net
         try
         {
             dynamic fw = Activator.CreateInstance(Type.GetTypeFromProgID("HNetCfg.FwPolicy2")!)!; var s = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            foreach (dynamic r in fw.Rules) if ((string?)r.Grouping == Group && (bool)r.Enabled && (string?)r.ApplicationName is { } a && !((string)r.Name).StartsWith(Keeper.Held)) s.Add(a);
+            foreach (dynamic r in fw.Rules) if ((string?)r.Grouping == Group && (bool)r.Enabled && (string?)r.ApplicationName is { } a && !((string)r.Name).StartsWith(Keeper.Held) && Keeper.Mine((string)r.Name, Me)) s.Add(a);
             return s;
         }
         catch (Exception e) { Program.Log("Reading the firewall: " + e.Message); return null; }
@@ -41,10 +89,11 @@ static class Net
     public static bool Left()
     {
         if (!OperatingSystem.IsWindows()) return false;
-        try { dynamic fw = Activator.CreateInstance(Type.GetTypeFromProgID("HNetCfg.FwPolicy2")!)!; foreach (dynamic r in fw.Rules) if ((string?)r.Grouping == Group && ((string)r.Name).StartsWith(Keeper.Held)) return _left = true; } catch (Exception e) { Program.Log("Reading the firewall: " + e.Message); }
+        try { dynamic fw = Activator.CreateInstance(Type.GetTypeFromProgID("HNetCfg.FwPolicy2")!)!; foreach (dynamic r in fw.Rules) if ((string?)r.Grouping == Group && ((string)r.Name).StartsWith(Keeper.Held) && Keeper.Mine((string)r.Name, Me)) return _left = true; } catch (Exception e) { Program.Log("Reading the firewall: " + e.Message); }
         return false;
     }
     static bool _left;
+    static volatile bool _after; // the helper blocks something again once Deskhand has closed, so it has to hear when that changes
     public static bool FirewallOn
     {
         get { try { dynamic fw = Activator.CreateInstance(Type.GetTypeFromProgID("HNetCfg.FwPolicy2")!)!; int now = fw.CurrentProfileTypes; foreach (int k in new[] { 1, 2, 4 }) if ((now & k) != 0 && !(bool)fw.FirewallEnabled[k]) return false; } catch { } return true; }
@@ -60,14 +109,16 @@ static class Net
         try
         {
             var p = Prefs.Now; var o = Make(p);
-            if (!o.Listens && !_watching && !_left && Active() is { } have && have.SetEquals(o.Now.Select(w => w.Path))) return null;
+            if (Quiet(o, _watching || _left || _after) && Active() is { } have && have.SetEquals(o.Now.Select(w => w.Path))) return null;
             if (_pipe is not { IsConnected: true } && await StartHelper() is { } no) return no;
             var answer = await Tell(o.Text());
-            if (answer == "ok") (_watching, _left) = (o.Listens, false); return answer == "ok" ? null : answer ?? "The firewall helper stopped.";
+            if (answer == "ok") (_watching, _left, _after) = (o.Listens, false, o.After != null); return answer == "ok" ? null : answer ?? "The firewall helper stopped.";
         }
         catch (Exception e) { Program.Log("Firewall: " + e); _pipe?.Dispose(); _pipe = null; return "Windows Firewall could not be changed: " + e.Message; }
         finally { Gate.Release(); }
     }
+    /// <summary>Whether an order can be left out when the firewall already is as it should be.</summary>
+    internal static bool Quiet(Order o, bool busy) => !o.Listens && !busy;
     static async Task<string?> Tell(string line)
     {
         var said = _answer = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -81,7 +132,7 @@ static class Net
         try
         {
             if (_pipe is not { IsConnected: true } && await StartHelper() is { } no) return no;
-            var answer = await Tell(Deskhand.Once.Order(on)); if (!_watching) { _pipe?.Dispose(); _pipe = null; } // nobody needs it now
+            var answer = await Tell(Deskhand.Once.Order(on)); if (!_watching && !_after) { _pipe?.Dispose(); _pipe = null; } // nobody needs it now
             return answer == "ok" ? null : answer ?? "The firewall helper stopped.";
         }
         catch (Exception e) { Program.Log("Asking once: " + e); _pipe?.Dispose(); _pipe = null; return "That didn't work: " + e.Message; }
@@ -90,8 +141,8 @@ static class Net
     internal static Order Make(Prefs p)
     {
         bool ask = p.AskOn && p.NetOn; var links = new List<Counted>(); var opens = new List<Opened>(); var used = Passes.Used;
-        if (p.NetOn) foreach (var x in p.Passes) if (p.Blocked.FirstOrDefault(a => a.Id == x.App) is { } a) { if (x.Links is { } n) links.Add(new(x.Id, n - used.GetValueOrDefault(x.Id), Rules(a))); else if (x.Opens != null) opens.Add(new(x.Id, a.Path)); }
-        return new(Wanted(p), p.Passes.Count > 0 || ask ? Wanted(p, true) : null, ask ? [.. p.AskKnown, .. Environment.ProcessPath is { } me ? new[] { Deskhand.Programs.Key(me) } : []] : null, links, opens, p.LogOn);
+        if (p.NetOn) foreach (var x in p.Passes) if (p.Blocked.FirstOrDefault(a => a.Id == x.App) is { } a) { if (x.Links is { } n) links.Add(new(x.Id, n - used.GetValueOrDefault(x.Id), Rules(a))); else if (x.Opens != null) opens.Add(new(x.Id, Current(a.Path))); }
+        return new(Wanted(p), p.Passes.Count > 0 || ask ? Wanted(p, true) : null, ask ? [.. p.AskKnown, .. Environment.ProcessPath is { } me ? new[] { Deskhand.Programs.Key(me) } : []] : null, links, opens, p.LogOn, Me);
     }
     /// <summary>Asks for administrator rights. False when the answer is no.</summary>
     internal static bool Raise(string name)
@@ -122,7 +173,7 @@ static class Net
             try { while (await from.ReadLineAsync() is { } l) Heard(l); }
             catch (Exception e) when (e is IOException or ObjectDisposedException or FormatException) { Program.Log("Firewall helper: " + e.Message); }
             if (mine != _pipe) return; // a later helper has taken over
-            if (_watching) Avalonia.Threading.Dispatcher.UIThread.Post(() => { if (Prefs.Now.AskOn) Blind("The firewall helper stopped."); else if (Prefs.Now.LogOn) { Side.Trouble = "The log has stopped. Turn it off and on again."; Side.Tell(); } Passes.Lost(); }); _watching = false; _answer?.TrySetResult(null);
+            if (_watching) Avalonia.Threading.Dispatcher.UIThread.Post(() => { if (Prefs.Now.AskOn) Blind("The firewall helper stopped."); else if (Prefs.Now.LogOn) { Side.Trouble = "The log has stopped. Turn it off and on again."; Side.Tell(); } Passes.Lost(); }); _watching = _after = false; _answer?.TrySetResult(null);
         });
         if (!quiet && Deskhand.Once.On && !Deskhand.Once.Current(HelperService.Copy) && await Tell(Deskhand.Once.Order(true)) is not "ok" and var late) Program.Log("Renewing the helper: " + late); // Deskhand was updated, and this one yes is enough for both
         return null;

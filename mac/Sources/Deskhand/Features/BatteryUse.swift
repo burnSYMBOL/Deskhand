@@ -33,14 +33,16 @@ final class BatteryUse {
 
     private func look(end: Bool = false) {
         guard on || end, let i = Charge.Info.read() else { return }
-        guard let was = last else { if i.plugged { fresh = true } else { start(i) }; return }
+        guard let was = last else { if i.plugged { fresh = true } else { if i.percent > Self.left { fresh = true }; start(i) }; return }
         guard i.percent != was.percent || i.plugged || end else { return } // only the time left has changed
         let now = Self.counts(); looks += 1
         let gone = Double(max(0, was.percent - i.percent)), time = Date().timeIntervalSince(was.at)
         write(Self.drains(was.counts, now, since: was.clock, percent: gone, full: i.full, seconds: time, at: Date(), fresh: fresh, owner: Self.owner))
-        fresh = i.plugged; if i.plugged || end { last = nil } else { last = (at: Date(), percent: i.percent, counts: now, clock: mach_absolute_time()) }
+        fresh = i.plugged; Self.left = i.percent; if i.plugged || end { last = nil } else { last = (at: Date(), percent: i.percent, counts: now, clock: mach_absolute_time()) }
     }
-    private func start(_ i: Charge.Info) { last = (at: Date(), percent: i.percent, counts: Self.counts(), clock: mach_absolute_time()) }
+    /// The percentage at the last look, also from before a restart. More than that at the next start means it was charged in between.
+    private static var left: Int { get { Store.defaults.object(forKey: "batteryLeft") as? Int ?? 100 } set { Store.defaults.set(newValue, forKey: "batteryLeft") } }
+    private func start(_ i: Charge.Info) { Self.left = i.percent; last = (at: Date(), percent: i.percent, counts: Self.counts(), clock: mach_absolute_time()) }
 
     static func owner(_ pid: pid_t) -> AppRef? { let a = Owner.of(pid, name: "").app; return a.path.isEmpty ? nil : a }
     static func counts() -> [pid_t: Count] {

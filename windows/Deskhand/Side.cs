@@ -74,6 +74,7 @@ public static class Side
     /// <summary>Something the window shows may have changed. Several changes at once go out together.</summary>
     public static void Tell()
     {
+        if (!Dispatcher.UIThread.CheckAccess()) { Dispatcher.UIThread.Post(Tell); return; } // a timer made on another thread would never run
         if (_p == null || _telling) return;
         _telling = true;
         DispatcherTimer.RunOnce(() => { _telling = false; var f = JsonSerializer.Serialize(new Facts { Taken = [.. Input.Taken], Used = Passes.Used, Trouble = Trouble, Awake = Awake.On, AwakeUntil = Awake.Until, AwakeApps = Awake.Apps, LayoutNote = Layouts.Note }); if (f != _told) { _told = f; Send("facts", f); } }, TimeSpan.FromMilliseconds(50));

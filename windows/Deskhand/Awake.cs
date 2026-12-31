@@ -14,8 +14,12 @@ public static class Awake
     public static List<string> Apps { get; private set; } = [];
     public static bool Any => On || Apps.Count > 0;
     public static event Action? Changed;
-    static readonly Lock Gate = new(); static readonly Timer End = new(_ => { lock (Gate) { if (!On || Until is not { } u || u > DateTime.UtcNow) return; Set(false, null, Apps); } Changed?.Invoke(); });
+    static readonly Lock Gate = new(); static readonly Timer End = new(_ => Check());
     static nint _screen, _system; static List<AppRef> _open = []; static readonly HashSet<string> Excused = []; // apps that may let it sleep until they are opened again
+
+    /// <summary>Whether its time is up. The clock may have been put back, or the PC slept, which Windows' timers don't count: then it goes on for what is left.</summary>
+    internal static void Check() { lock (Gate) { if (!On || Until is not { } u) return; if (u > DateTime.UtcNow) { Arm(); return; } Set(false, null, Apps); Remember(); } Changed?.Invoke(); }
+    static void Arm() => End.Change(Until is { } u ? (int)Math.Clamp(Math.Ceiling((u - DateTime.UtcNow).TotalMilliseconds) + 20, 1, int.MaxValue) : Timeout.Infinite, Timeout.Infinite);
 
     public static string Label(int minutes)
     {
@@ -26,9 +30,9 @@ public static class Awake
     /// <summary>Why, in words. "Until 14:30", "Until you turn it off" or "While Blender is open".</summary>
     public static string Why(bool on, DateTime? until, IReadOnlyList<string> apps) => on ? until is { } u ? $"Until {u.ToLocalTime():t}" : "Until you turn it off" : apps.Count switch { 0 => "", 1 => $"While {apps[0]} is open", 2 => $"While {apps[0]} and {apps[1]} are open", 3 => $"While {apps[0]}, {apps[1]} and {apps[2]} are open", var n => $"While {n} apps are open" };
     /// <summary>0 minutes is until it is turned off.</summary>
-    public static void Start(int minutes) { lock (Gate) Set(true, minutes > 0 ? DateTime.UtcNow.AddMinutes(Math.Min(minutes, 1440)) : null, Apps); Changed?.Invoke(); }
+    public static void Start(int minutes) { lock (Gate) { Set(true, minutes > 0 ? DateTime.UtcNow.AddMinutes(Math.Min(minutes, 1440)) : null, Apps); Remember(); } Changed?.Invoke(); }
     /// <summary>Also lets it sleep while the apps that hold it now stay open.</summary>
-    public static void Stop() { lock (Gate) { if (!Any) return; foreach (var a in _open) Excused.Add(a.Id); Set(false, null, []); } Changed?.Invoke(); }
+    public static void Stop() { lock (Gate) { if (!Any) return; foreach (var a in _open) Excused.Add(a.Id); Set(false, null, []); Remember(); } Changed?.Invoke(); }
     /// <summary>Whether the screen stays on too has changed.</summary>
     public static void Again() { lock (Gate) if (Any) Hold(); }
     /// <summary>These of the listed apps are open now.</summary>
@@ -44,11 +48,10 @@ public static class Awake
     static void Set(bool on, DateTime? until, List<string> apps)
     {
         bool held = Any; On = on; Until = until; Apps = apps;
-        End.Change(until is { } u ? Math.Max(1, (int)Math.Ceiling((u - DateTime.UtcNow).TotalMilliseconds) + 20) : Timeout.Infinite, Timeout.Infinite);
+        Arm();
         if (Any != held) Hold();
-        Remember();
     }
-    // What the user turned on outlasts Deskhand: an update or a restart of the PC must not end it unnoticed. Only turning it off or its end time does.
+    // What the user turned on outlasts Deskhand: an update or a restart of the PC must not end it unnoticed. Only turning it off or its end time does, and never an app that opens or closes.
     internal static string? Note => Prefs.File is { } f ? Path.Combine(Path.GetDirectoryName(f)!, "awake.txt") : null;
     static void Remember()
     {
@@ -61,7 +64,7 @@ public static class Awake
     {
         string t; try { if (Note is not { } n || !File.Exists(n)) return; t = File.ReadAllText(n).Trim(); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { Program.Log("Keep awake: " + e.Message); return; }
         DateTime? until = null; if (t != "on") until = DateTime.TryParseExact(t, "O", System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.RoundtripKind, out var u) ? u : DateTime.MinValue;
-        lock (Gate) { bool go = until is not { } x || x > DateTime.UtcNow; Set(go, go ? until : null, Apps); }
+        lock (Gate) { bool go = until is not { } x || x > DateTime.UtcNow; Set(go, go ? until : null, Apps); Remember(); }
         Changed?.Invoke();
     }
     static void Hold()
@@ -79,6 +82,16 @@ public static class Awake
     [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)] struct Reason { public uint Version, Flags; [MarshalAs(UnmanagedType.LPWStr)] public string Text; nint _a, _b; }
     [DllImport("kernel32", SetLastError = true, CharSet = CharSet.Unicode)] static extern nint PowerCreateRequest(ref Reason r);
     [DllImport("kernel32", SetLastError = true)] static extern bool PowerSetRequest(nint h, int kind);
+}
+
+/// <summary>Windows says when the PC is back from sleep. Timers stood still in the meantime, so what ends at a certain time is looked at once.</summary>
+static unsafe class Woke
+{
+    [StructLayout(LayoutKind.Sequential)] struct Subscribe { public delegate* unmanaged[Stdcall]<nint, uint, nint, uint> Callback; public nint Context; }
+    [DllImport("powrprof")] static extern uint PowerRegisterSuspendResumeNotification(uint flags, in Subscribe s, out nint handle);
+    static nint _h;
+    public static void Listen() { if (!OperatingSystem.IsWindows() || _h != 0) return; var s = new Subscribe { Callback = &Told }; uint no = PowerRegisterSuspendResumeNotification(2, s, out _h); if (no != 0) Program.Log("Waking up: " + no); }
+    [UnmanagedCallersOnly(CallConvs = [typeof(System.Runtime.CompilerServices.CallConvStdcall)])] static uint Told(nint c, uint kind, nint setting) { if (kind == 0x12) Task.Run(() => { Awake.Check(); Avalonia.Threading.Dispatcher.UIThread.Post(Passes.Update); }); return 0; }
 }
 
 /// <summary>Knows which of the listed apps are open, without looking over and over: an app that comes to the front may be new, and Windows itself says when one ends.</summary>
@@ -104,7 +117,7 @@ static class AwakeApps
             foreach (var a in _list)
                 foreach (var p in Process.GetProcessesByName(Path.GetFileNameWithoutExtension(a.Path)))
                 {
-                    if (Held.ContainsKey(p.Id) || !string.Equals(PathOf(p.Id), a.Path, StringComparison.OrdinalIgnoreCase)) { p.Dispose(); continue; }
+                    if (Held.ContainsKey(p.Id) || !a.Is(PathOf(p.Id))) { p.Dispose(); continue; }
                     int id = p.Id; Held[id] = (p, a);
                     // Windows doesn't let us wait for apps that run as administrator: those are looked at again when the window in front changes.
                     try { p.Exited += (_, _) => Task.Run(() => Gone(id)); p.EnableRaisingEvents = true; } catch (Exception e) when (e is System.ComponentModel.Win32Exception or InvalidOperationException) { }

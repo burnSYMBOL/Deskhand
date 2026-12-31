@@ -63,7 +63,7 @@ enum LiveChecks {
         if idle < 60, !["net", "netoff", "rest"].contains(what) { print("\(what): skipped, the Mac was used \(Int(idle)) seconds ago"); exit(3) }
         FileManager.default.createFile(atPath: log, contents: nil)
         let front = NSWorkspace.shared.frontmostApplication, cursor = NSScreen.flip(NSEvent.mouseLocation)
-        let ref = AppRef(name: "Check", path: a[3], bundleID: "com.deskhand.check")
+        let ref = AppRef(name: "Check", path: a.contains("copy") ? "/Applications/Somewhere else.app" : a[3], bundleID: "com.deskhand.check")
         var p = Prefs(); p.snapOn = false; p.mouseOn = false; p.barOn = false; p.mcOn = false; p.quitOn = false; p.pickerOn = false; p.netOn = false; p.menuIcon = false; p.quitOnlyListed = true; p.quitOnly = [ref]; p.blocked = [ref]
         switch what { case "windows": p.snapOn = true; case "seam": p.snapOn = true; p.dragOn = false; case "smooth": p.mouseOn = true; p.smoothOn = true; case "wheel": p.mouseOn = true; case "text", "spell": p.barOn = true; case "words": p.barOn = a.contains("bar"); case "mission": p.mcOn = true; case "quit": p.quitOn = true; case "net": p.netOn = true; case "rest": p.snapOn = true; p.mouseOn = true; p.barOn = true; p.mcOn = true; p.quitOn = true; default: break }
         Store.shared.p = p

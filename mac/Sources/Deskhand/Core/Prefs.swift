@@ -166,7 +166,7 @@ final class Store: ObservableObject {
 
     private init() {
         var first = Prefs()
-        if let d = Self.defaults.data(forKey: key), let old = Self.read(d) { first = old }
+        if let d = Self.defaults.data(forKey: key) { if let old = Self.read(d) { first = old } else { Self.defaults.set(d, forKey: "prefs.broken") } } // kept, so nothing is lost for good
         // New versions may add buttons: put them after the ones already there.
         for b in BarButton.builtIn where !first.barButtons.contains(where: { $0.id == b.id }) { first.barButtons.append(b) }
         p = first; copy = first

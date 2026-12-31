@@ -157,7 +157,7 @@ static class SeamDrag
                 return;
             }
         long t = Environment.TickCount64;
-        if (t - _looked < (_hover ? 50 : 150) || !On || Win.GetAsyncKeyState(1) < 0) return;
+        if (t - _looked < (_hover ? 50 : 150) || !On || Win.LeftDown) return;
         _looked = t;
         if (Interlocked.Exchange(ref _asking, 1) != 0) return; // one look at a time
         Task.Run(() => { Seam? s; try { s = Near(p); } finally { Volatile.Write(ref _asking, 0); } lock (Gate) { _hover = s != null; if (_seam != null) return; } if (s != null) SeamLine.Show(s, 0); else SeamLine.Hide(); });

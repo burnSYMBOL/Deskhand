@@ -12,11 +12,11 @@ sealed record Rule(string Name, string Path)
 sealed record Counted(string Id, int Left, List<Rule> Rules);
 sealed record Opened(string Id, string Path);
 /// <summary>What the helper has to block now, and what once Deskhand has closed (null when that is the same); the programs that are known; and what it has to count and note.</summary>
-sealed record Order(List<Rule> Now, List<Rule>? After, List<string>? Known, List<Counted>? Links = null, List<Opened>? Opens = null, bool Log = false)
+sealed record Order(List<Rule> Now, List<Rule>? After, List<string>? Known, List<Counted>? Links = null, List<Opened>? Opens = null, bool Log = false, string Owner = "")
 {
     public bool Listens => Known != null || Links is { Count: > 0 } || Opens is { Count: > 0 } || Log;
-    public string Text() => new Pack().Add(Now, Rule.Put).Add(After, Rule.Put).Add(Known, (p, k) => p.Add(k)).Add(Links, (p, c) => p.Add(c.Id).Add(c.Left).Add(c.Rules, Rule.Put)).Add(Opens, (p, o) => p.Add(o.Id).Add(o.Path)).Add(Log ? 1 : 0).ToString();
-    public static Order Read(string line) { var p = new Pack(line); return new(p.List(Rule.Get) ?? [], p.List(Rule.Get), p.List(x => x.Text()), p.List(x => new Counted(x.Text(), x.Number(), x.List(Rule.Get) ?? [])), p.List(x => new Opened(x.Text(), x.Text())), p.Number() == 1); }
+    public string Text() => new Pack().Add(Now, Rule.Put).Add(After, Rule.Put).Add(Known, (p, k) => p.Add(k)).Add(Links, (p, c) => p.Add(c.Id).Add(c.Left).Add(c.Rules, Rule.Put)).Add(Opens, (p, o) => p.Add(o.Id).Add(o.Path)).Add(Log ? 1 : 0).Add(Owner).ToString();
+    public static Order Read(string line) { var p = new Pack(line); return new(p.List(Rule.Get) ?? [], p.List(Rule.Get), p.List(x => x.Text()), p.List(x => new Counted(x.Text(), x.Number(), x.List(Rule.Get) ?? [])), p.List(x => new Opened(x.Text(), x.Text())), p.Number() == 1, p.Text()); }
 }
 
 /// <summary>The helper, running as administrator. Changes the firewall, and has Windows report programs and connections.</summary>
@@ -24,6 +24,8 @@ static class Keeper
 {
     /// <summary>The names of rules that hold a new program back until there is an answer.</summary>
     public const string Held = "Deskhand waits: ";
+    /// <summary>The firewall is the same for everyone who uses this PC, so each rule ends with a mark of the person it belongs to, and nobody's Deskhand touches the others'. Rules from before 1.11.2 have no mark and belong to whoever comes first.</summary>
+    internal static bool Mine(string name, string owner) { int i = name.LastIndexOf(" u-", StringComparison.Ordinal); return i < 0 || name.Length != i + 9 || name.Substring(i + 1) == owner; }
 
     /// <summary>Decides what the firewall has to hold: what the user blocked, and new programs that wait for an answer. Counts connections and opens where the user set a number.
     /// Everything here happens because Windows reported something or Deskhand sent an order.</summary>
@@ -31,7 +33,7 @@ static class Keeper
     {
         sealed class Count(int left, List<Rule> rules) { public int Left = left; public readonly List<Rule> Rules = rules; public readonly HashSet<string> Paths = new(rules.Select(r => r.Path), StringComparer.OrdinalIgnoreCase); }
         readonly object _gate = new(); HashSet<string>? _known; readonly Dictionary<string, string> _stamps = new(StringComparer.OrdinalIgnoreCase); readonly Dictionary<string, Rule> _held = new(StringComparer.OrdinalIgnoreCase); readonly HashSet<string> _told = []; List<Rule> _blocked = []; List<Rule>? _after;
-        readonly Dictionary<string, Count> _counts = []; readonly HashSet<string> _spent = []; List<Opened> _opens = []; readonly Dictionary<uint, string> _running = []; readonly Dictionary<string, long> _seen = []; bool _log;
+        readonly Dictionary<string, Count> _counts = []; readonly HashSet<string> _spent = []; List<Opened> _opens = []; readonly Dictionary<uint, string> _running = []; readonly Dictionary<string, long> _seen = []; bool _log; string _owner = "";
         /// <summary>Whether Windows reports connections. Null while that is being found out. If it doesn't, the question has to come when the program starts.</summary>
         public bool? Flows { get => _flows; set { lock (_gate) { if (_flows == value) return; _flows = value; if (value == false) foreach (var h in _held.Keys.ToList()) Question(h); } } }
         bool? _flows = false;
@@ -41,7 +43,7 @@ static class Keeper
         {
             lock (_gate)
             {
-                _after = o.After; _blocked = [.. o.Now]; _known = o.Known == null ? null : [.. o.Known]; _log = o.Log;
+                _owner = o.Owner; _after = o.After; _blocked = [.. o.Now]; _known = o.Known == null ? null : [.. o.Known]; _log = o.Log;
                 foreach (var h in _held.Keys.ToList()) if (_known == null || _known.Contains(Programs.Key(h))) _held.Remove(h);
                 _told.IntersectWith(_held.Keys.Select(Programs.Key));
                 foreach (var gone in _counts.Keys.Where(k => o.Links?.Any(l => l.Id == k) != true).ToList()) _counts.Remove(gone);
@@ -62,7 +64,7 @@ static class Keeper
                     var s = stamp(path); if (_stamps.TryGetValue(path, out var had) && had == s) return; if (_stamps.Count > 5000) _stamps.Clear(); _stamps[path] = s; say?.Invoke("ran", path); return;
                 }
                 if (_known == null || !Programs.IsNew(path, _known, windows, me) || _held.ContainsKey(path!) || _blocked.Any(b => b.Path.Equals(path, StringComparison.OrdinalIgnoreCase))) return;
-                var rule = _held[path!] = new($"{Held}{Sys.FileOf(path!)} {Programs.Mark(path!)}", path!);
+                var rule = _held[path!] = new($"{Held}{Sys.FileOf(path!)} {Programs.Mark(path!)}{(_owner == "" ? "" : " " + _owner)}", path!);
                 try { if (quick != null) quick(rule); else write([.. _blocked, .. _held.Values]); } catch { _held.Remove(path!); throw; } // not blocked, so not held
                 if (_flows == false) Question(path!);
             }
@@ -121,7 +123,7 @@ static class Keeper
         p.Connect(20000); _line = p;
         using var r = new StreamReader(p); using var raw = new StreamWriter(p) { AutoFlush = true }; var w = TextWriter.Synchronized(raw); // several threads write
         void Say(string word, string rest) { try { w.WriteLine(word + " " + Sys.Line(rest)); } catch (Exception e) when (e is IOException or ObjectDisposedException) { } } // Deskhand has closed
-        var door = new Doorman(Write, x => Say("new", x), Sys.Windows, Sys.Me, Say, Add, Sys.Stamp); bool watching = false, ready = false, listening = false;
+        var owner = ""; var door = new Doorman(l => Write(l, owner), x => Say("new", x), Sys.Windows, Sys.Me, Say, Add, Sys.Stamp); bool watching = false, ready = false, listening = false;
         void Heard(Flow f) { try { if (!f.Stopped && !f.Inside && door.Flows == false) { door.Flows = true; Say("flows", "1"); } door.Connected(f, Disks.Path(f.App), Sys.Now); } catch (Exception e) { Say("blind", "A program could not be held back: " + e.Message); } }
         void Proved(bool yes, string no) { if (door.Flows == true) return; door.Flows = yes; Say("flows", yes ? "1" : no); }
         try
@@ -130,7 +132,7 @@ static class Keeper
                 try
                 {
                     if (line.StartsWith("once ", StringComparison.Ordinal)) { w.WriteLine(Sys.Line(once(line.Substring(5)) ?? "ok")); continue; }
-                    var o = Order.Read(line); bool flows = o.Known != null || o.Links is { Count: > 0 } || o.Log;
+                    var o = Order.Read(line); owner = o.Owner; bool flows = o.Known != null || o.Links is { Count: > 0 } || o.Log;
                     if (flows && !listening) { listening = true; door.Flows = null; try { Reports.Start(Heard, Proved); } catch (Exception e) { listening = false; Proved(false, e.Message); } }
                     door.Obey(o, () => w.WriteLine("ok"));
                     if (!flows && listening) { listening = false; Reports.Stop(); }
@@ -176,13 +178,13 @@ static class Keeper
         n.Direction = 2; n.Action = 0; n.Profiles = int.MaxValue; n.Enabled = true; // outgoing, block, on every network
         fw.Rules.Add(n);
     }
-    static void Write(List<Rule> want)
+    static void Write(List<Rule> want, string owner)
     {
         dynamic fw = Activator.CreateInstance(Type.GetTypeFromProgID("HNetCfg.FwPolicy2")!)!;
         var old = new List<string>(); var have = new HashSet<string>(StringComparer.OrdinalIgnoreCase); var names = new HashSet<string>(want.Select(x => x.Name)); // by name: a program that was only waiting gets a lasting rule once the answer is no
         // Only ever touches rules in Deskhand's own group.
         foreach (dynamic r in fw.Rules)
-            if ((string?)r.Grouping == HelperService.Name) { if ((bool)r.Enabled && (string?)r.ApplicationName is { } a && names.Contains((string)r.Name) && have.Add(a)) continue; old.Add((string)r.Name); }
+            if ((string?)r.Grouping == HelperService.Name && Mine((string)r.Name, owner)) { if ((bool)r.Enabled && (string?)r.ApplicationName is { } a && names.Contains((string)r.Name) && have.Add(a)) continue; old.Add((string)r.Name); }
         foreach (var n in old) fw.Rules.Remove(n);
         foreach (var x in want) if (!have.Contains(x.Path) || old.Contains(x.Name)) Add(fw, x);
     }

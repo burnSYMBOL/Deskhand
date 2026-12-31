@@ -62,16 +62,22 @@ public static unsafe class BatteryUse
     [DllImport("powrprof")] static extern uint PowerSettingUnregisterNotification(nint handle);
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvStdcall)])] static uint Told(nint c, uint kind, nint setting) { Task.Run(() => Look()); return 0; }
 
+    /// <summary>The percentage at the last look, also from before a restart. More than that at the next start means it was charged in between.</summary>
+    internal static int Left
+    {
+        get { try { return int.TryParse(System.IO.File.ReadAllText(File + ".left"), out int n) ? n : 100; } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return 100; } }
+        set { try { System.IO.File.WriteAllText(File + ".left", value.ToString(System.Globalization.CultureInfo.InvariantCulture)); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { } }
+    }
     static void Look(bool end = false)
     {
         lock (Gate)
             try
             {
                 if (!_on || Battery.Read() is not { } b) return;
-                if (_last is not { } was) { if (b.Plugged) _fresh = true; else _last = (Journal.Clock, b.Percent, Counts(), DateTime.UtcNow.ToFileTimeUtc()); return; }
+                if (_last is not { } was) { if (b.Plugged) _fresh = true; else { if (b.Percent > Left) _fresh = true; Left = b.Percent; _last = (Journal.Clock, b.Percent, Counts(), DateTime.UtcNow.ToFileTimeUtc()); } return; }
                 if (b.Percent == was.Percent && !b.Plugged && !end) return;
                 var now = Counts(); Write(Drains(was.Counts, now, was.Clock, Math.Max(0, was.Percent - b.Percent), Journal.Clock - was.At, Journal.Clock, _fresh, Owner));
-                _fresh = b.Plugged; _last = b.Plugged || end ? null : (Journal.Clock, b.Percent, now, DateTime.UtcNow.ToFileTimeUtc());
+                _fresh = b.Plugged; Left = b.Percent; _last = b.Plugged || end ? null : (Journal.Clock, b.Percent, now, DateTime.UtcNow.ToFileTimeUtc());
             }
             catch (Exception e) { Program.Log("Battery use: " + e.Message); }
     }

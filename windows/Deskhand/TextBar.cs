@@ -25,7 +25,7 @@ static class TextBar
     }
 
     // These two run inside the mouse hook, so they only take notes.
-    public static void Down(int x, int y, uint time) { (_downX, _downY) = (x, y); if (_w != null && !_at.Has(x, y)) Hide(); }
+    public static void Down(int x, int y, uint time) { (_downX, _downY) = (x, y); if (_w == null || !_at.Has(x, y)) Hide(); }
     public static void Up(int x, int y, uint time)
     {
         if (!Prefs.Now.BarOn || _w != null && _at.Has(x, y)) return;
@@ -62,7 +62,7 @@ static class TextBar
     }
     static unsafe bool OnText() { var i = new Win.CursorInfo { Size = sizeof(Win.CursorInfo) }; return Win.GetCursorInfo(ref i) && i.Cursor == Win.LoadCursorW(0, 32513); }
 
-    public static void Hide() { if (_w == null) return; _ticket++; Dispatcher.UIThread.Post(() => { _w?.Close(); _w = null; _now = null; }); }
+    public static void Hide() { _ticket++; /* also one that is still on its way */ if (_w == null) return; Dispatcher.UIThread.Post(() => { _w?.Close(); _w = null; _now = null; }); }
 
     static void Show(Selected s, bool paste, List<string> words)
     {
@@ -157,7 +157,7 @@ static class TextBar
                 var n = Bar.Recase(t, b.Kind);
                 // Typing a line break could send a chat message, so several lines are pasted instead.
                 if (!n.Contains('\n') && !n.Contains('\r')) Keyboard.Type(n);
-                else if (Clip.Restorable) { var old = Clip.Text(); Clip.Set(n); Keyboard.Ctrl('V'); Thread.Sleep(400); Clip.Set(old); }
+                else if (Clip.Save() is { } old) { if (Clip.Set(n)) { Keyboard.Ctrl('V'); Thread.Sleep(400); } Clip.Restore(old); }
                 break;
         }
     }
@@ -171,12 +171,13 @@ static class TextBar
     /// <summary>Copies the selection for a moment and puts the clipboard back.</summary>
     static string? CopyOut()
     {
-        bool back = Clip.Restorable; var old = back ? Clip.Text() : null; uint n = Win.GetClipboardSequenceNumber();
+        if (Clip.Save() is not { } old) { Program.Log("What is on the clipboard couldn't be put back, so the text wasn't copied."); return null; }
+        uint n = Win.GetClipboardSequenceNumber();
         Keyboard.Ctrl('C');
         for (int i = 0; i < 20 && Win.GetClipboardSequenceNumber() == n; i++) Thread.Sleep(30);
         if (Win.GetClipboardSequenceNumber() == n) return null;
         string? t = null; for (int i = 0; i < 10 && (t = Clip.Text()) == null; i++) Thread.Sleep(30); // many apps empty the clipboard first and fill it a moment later
-        if (back) Clip.Set(old);
+        Clip.Restore(old);
         return t;
     }
 

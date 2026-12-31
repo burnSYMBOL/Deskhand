@@ -23,5 +23,5 @@ enum Makers {
         if let d { Store.defaults.set(d, forKey: "makers") }
     }
     /// The user said yes to it as it is now.
-    static func accept(_ path: String) { DispatchQueue.global(qos: .utility).async { keep(path, look(path, stamp(path))) } }
+    static func accept(_ path: String, _ then: @escaping () -> Void = {}) { DispatchQueue.global(qos: .userInitiated).async { keep(path, look(path, stamp(path))); then() } }
 }

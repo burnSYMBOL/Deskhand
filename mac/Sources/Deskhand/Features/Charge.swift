@@ -22,7 +22,7 @@ enum Charge {
     static private(set) var trouble: String?
     private static func apply(_ percent: Int) -> String? {
         let w = way(percent)
-        if w != .helper, hasHelper, percent < 100 || helperOn { if dh_power(100, 0) != 1 { return "The helper that limits charging didn't answer." }; helperOn = false }
+        if w != .helper, hasHelper, percent < 100 || helperOn { if dh_power(100, 0) != 1, dh_charge_switch() != 0 { return "The helper that limits charging didn't answer." }; helperOn = false }
         if w != .macOS || percent >= 100, mine { if dh_limit_off() { mine = false } }
         switch w {
         case .macOS:
