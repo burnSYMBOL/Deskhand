@@ -59,6 +59,7 @@ Cut, copy, paste, search or translate right where you are. Add buttons of your o
 | 🙋 **Ask first** | New apps wait until you say yes (off until you switch it on) |
 | 🕵️ **Changed maker** | While Ask first is on, an app that is suddenly signed by someone else, or by nobody, is held back and asked about again |
 | 📡 **Live list** | Every connection: which app, where to, and how |
+| 📶 **Data** | How much each app downloaded and uploaded, today or in a week or month |
 | 📜 **Log** | Who connected where in the past 5 minutes, hour, day, week or month (off until you switch it on) |
 
 The log marks apps that are new, have no known maker, or were reached from outside. That can help you spot something odd, but it can't tell you for certain whether it's a virus. It never leaves your computer.
@@ -73,7 +74,13 @@ The log marks apps that are new, have no known maker, or were reached from outsi
 | 🌊 Smooth scrolling | ✅ | ✅ |
 | ☕ Keep awake, for as long as you say or while certain apps are open | ✅ | ✅ |
 | 📊 What has been using your battery (off until you switch it on) | ✅ | ✅ |
-| 🪫 Battery percentage in the menu bar | ✅ | |
+| 🪫 Date, battery or Deskhand's own icon in the menu bar or by the clock: any one, or all three | ✅ | ✅ |
+| 🌙 Night light from yellow to red, as strong as you like, at set hours or by shortcut | ✅ | ✅ |
+| 🔊 A volume for each app, and outputs that keep their own | ✅ | ✅ |
+| 🎥 A note when an app starts using the camera or microphone | ✅ | ✅ |
+| 🎧 Batteries of Bluetooth mice, keyboards, headphones and AirPods, as far as they tell your system | ✅ | ✅ |
+| 🐷 A note when an app suddenly drains the battery | ✅ | ✅ |
+| 🍃 Low Power Mode or energy saver with one click, or by itself at a percentage | ✅ | ✅ |
 | ⚡ Startup items, processes and services | ✅ | ✅ |
 | 🔔 A note when something new starts by itself, with a button to turn it off | ✅ | ✅ |
 | 🔑 Asks Windows for permission only once, if you like | | ✅ |
@@ -83,7 +90,7 @@ The log marks apps that are new, have no known maker, or were reached from outsi
 | 🚪 Quit apps when their last window closes | ✅ | |
 | 🧹 Uninstall apps with the files they left elsewhere | ✅ | |
 | ⬛ Black menu bar that hides the notch | ✅ | |
-| 📅 Calendar in Deskhand's menu, or with an icon of its own | ✅ | |
+| 📅 A month calendar behind the icon | ✅ | ✅ |
 | ☀️ Extra bright: everything uses the light an XDR screen keeps for HDR video (off until you switch it on) | ✅ | |
 | 🔋 Stop charging at 80%, or where you like, and go to 100% just once when you need it | ✅ | |
 
@@ -109,7 +116,7 @@ Only the pages that show live lists look regularly, and only while you have them
 | | |
 |:--|:--|
 | 🍎 **Mac** | Open the `.dmg`, drag Deskhand into Applications, open it and allow **Accessibility** when asked |
-| 🪟 **Windows** | Download the `.exe` and open it. `x64` is for most PCs, `arm64` for Snapdragon ones |
+| 🪟 **Windows** | Download the `.exe`, open it and click **Install**. It lands in the Start menu, and under Settings → Apps if you want to remove it. `x64` is for most PCs, `arm64` for Snapdragon ones |
 
 ## ❓ Help
 
@@ -133,10 +140,13 @@ macOS only lets apps move windows and read selected text with that permission. W
 </details>
 
 <details>
-<summary><b>What isn't proven yet?</b></summary>
+<summary><b>Good to know</b></summary>
 <br>
 
-- **Windows:** it passes its automatic checks, but nobody has run it on a real PC yet. Please [report](../../issues) anything odd.
+- **Closing the window** doesn't quit Deskhand. It stays in the menu bar or by the clock, where you can quit it too. Windows may keep the icon behind the little arrow: drag it out to always see it.
+- **Volume of each app on a Mac:** needs macOS 14.2, which asks for permission the first time you move a slider. Nothing is recorded.
+- **Low Power Mode on a Mac:** macOS asks for your password once, because only an administrator may switch it.
+- **Bluetooth batteries:** only what a device tells your system. AirPods don't tell Windows.
 - **Battery use:** off until you turn it on, so nothing is recorded before. On a Mac it shows each app, the screen, memory, macOS and sleep. Wi-Fi, storage and a few other parts have no meter, so they share one line. On Windows it depends on the PC: with an energy meter for the processor you see where the battery went, but the screen is together with the other parts. Without one it goes by how much work each program did.
 - **Charge limit below 80%:** needs a small helper that hasn't been tried on a real Mac. From 80% up, macOS's own limit does the work.
 - **Extra bright:** needs an XDR screen, such as in a 14 or 16-inch MacBook Pro with Apple silicon. It was tried on one of those, but not on Apple's separate XDR displays. A white page gets about twice as bright, going by the screen's power use. That also uses more battery.

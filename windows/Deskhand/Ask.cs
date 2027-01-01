@@ -65,6 +65,8 @@ public static unsafe class Maker
 static class Ask
 {
     public static readonly List<string> Wants = []; static readonly HashSet<string> Later = []; static Floating? _w;
+    /// <summary>How much of the corner the question takes.</summary>
+    internal static double Height => _w?.Bounds.Height ?? 0;
     public static void Want(string path)
     {
         var k = Newcomer.Key(path); if (!Prefs.Now.AskOn || Later.Contains(k) || Prefs.Now.AskKnown.Contains(k) || Wants.Any(w => Newcomer.Key(w) == k)) return;

@@ -1,37 +1,15 @@
 import AppKit
 import IOKit.ps
 
-/// The battery in the menu bar, looking like macOS' own, with the percentage next to it. macOS says when something changes, so nothing is looked at in between.
+/// The battery on Deskhand's button, looking like macOS' own, and its part of the menu. macOS says when something changes, so nothing is looked at in between.
 final class BatteryIcon: NSObject, NSMenuDelegate {
     static let shared = BatteryIcon()
-    private var item: NSStatusItem?
     private(set) var info: Charge.Info?
-    var button: NSStatusBarButton? { item?.button }
+    private(set) var low = false // red, when macOS itself says that the battery is low
 
-    func update() {
-        guard Store.shared.now.batteryIcon, let i = Charge.Info.read() else {
-            if let item { NSStatusBar.system.removeStatusItem(item) }; item = nil; shade = nil; info = nil; PowerNews.shared.update(); return
-        }
-        if item == nil {
-            let n = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength); n.autosaveName = "deskhand.battery"; n.button?.setAccessibilityIdentifier("battery")
-            let m = NSMenu(); m.delegate = self; n.menu = m; item = n
-            shade = n.button?.observe(\.effectiveAppearance) { [weak self] _, _ in DispatchQueue.main.async { guard let s = self, s.low, let i = s.info else { return }; s.button?.image = Self.picture(i.percent, i.sign, low: true, dark: s.dark) } }
-        }
-        show(i); PowerNews.shared.update()
-    }
-    func look() { if item != nil, let i = Charge.Info.read() { show(i) } }
-    /// Only draws when the picture would be another one.
-    private func show(_ i: Charge.Info) {
-        let was = info, wasLow = low; info = i; low = !i.plugged && IOPSGetBatteryWarningLevel() != kIOPSLowBatteryWarningNone
-        guard was.map({ $0.percent != i.percent || $0.sign != i.sign }) ?? true || wasLow != low || button?.image == nil else { return }
-        button?.image = low ? Self.picture(i.percent, i.sign, low: true, dark: dark) : Self.picture(i.percent, i.sign); button?.imagePosition = .imageTrailing; button?.font = Self.font; button?.title = "\(i.percent)%"; let p = Store.shared.now
-        button?.toolTip = "\(i.percent)%, \(i.words(limit: p.limitOn && !Charge.full.on ? p.limit : 100).lowercased())"; button?.setAccessibilityLabel("Battery \(i.percent) percent")
-    }
-    /// Whether the menu bar has white text. Only the red battery needs to know, macOS colors the other one.
-    var dark: Bool { button?.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua, .vibrantLight, .vibrantDark]).map { $0 == .darkAqua || $0 == .vibrantDark } ?? false }
-    private var shade: NSKeyValueObservation?
-    private var low = false // red, when macOS itself says that the battery is low
-    static let font = NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .regular)
+    func update() { info = Store.shared.now.batteryIcon ? Charge.Info.read() : nil; look(); PowerNews.shared.update(); MenuButton.shared.update() }
+    func look() { guard info != nil, let i = Charge.Info.read() else { low = false; return }; info = i; low = !i.plugged && IOPSGetBatteryWarningLevel() != kIOPSLowBatteryWarningNone; MenuButton.shared.update() }
+    static func words(_ i: Charge.Info) -> String { let p = Store.shared.now; return i.words(limit: p.limitOn && !Charge.full.on ? p.limit : 100) }
 
     /// Apple's own pieces, read from the Mac this runs on. None of them come with Deskhand.
     private static let apple = Bundle(path: "/System/Library/CoreServices/ControlCenter.app")
@@ -59,18 +37,32 @@ final class BatteryIcon: NSObject, NSMenuDelegate {
         i.isTemplate = !low; return i
     }
 
+    /// The battery's own part of the menu.
+    func entry() -> NSMenuItem? {
+        guard let i = Charge.Info.read() else { return nil }
+        let x = NSMenuItem(title: "Battery", action: nil, keyEquivalent: ""), m = NSMenu(); m.delegate = self; x.submenu = m
+        x.attributedTitle = { let t = NSMutableAttributedString(string: "Battery", attributes: [.font: NSFont.menuFont(ofSize: 0)]); t.append(NSAttributedString(string: "  \(i.percent)%" + (i.charging ? ", charging" : ""), attributes: [.font: NSFont.menuFont(ofSize: 0), .foregroundColor: NSColor.secondaryLabelColor])); return t }()
+        return x
+    }
+    private var asked = 0
     func menuNeedsUpdate(_ m: NSMenu) {
         m.removeAllItems(); guard let i = Charge.Info.read() else { return }; let p = Store.shared.p
         func add(_ t: String, _ s: Selector?, on: Bool = false) { let x = NSMenuItem(title: t, action: s, keyEquivalent: ""); x.target = self; x.state = on ? .on : .off; x.isEnabled = s != nil; m.addItem(x) }
         m.autoenablesItems = false
-        add("\(i.percent)%, \(i.words(limit: p.limitOn && !Charge.full.on ? p.limit : 100).lowercased())", nil)
+        add("\(i.percent)%, \(Self.words(i).lowercased())", nil)
         if let t = Self.left(i) { add(t, nil) }
+        // What is connected by Bluetooth comes a moment later, and nothing is asked while the menu is closed.
+        let place = m.numberOfItems; asked += 1; let mine = asked
+        DispatchQueue.global(qos: .userInitiated).async { let l = Bluetooth.read(); RunLoop.main.perform(inModes: [.common]) { guard self.asked == mine, !l.isEmpty, m.numberOfItems >= place else { return }
+            var n = place; m.insertItem(.separator(), at: n); for d in l { n += 1; let x = NSMenuItem(title: "\(d.name), \(d.text)", action: nil, keyEquivalent: ""); x.isEnabled = false; x.image = NSImage(systemSymbolName: d.symbol, accessibilityDescription: nil); m.insertItem(x, at: n) } } }
         let use = p.batteryUse && !i.plugged ? BatteryUse.shares(BatteryUse.load(), span: 0).apps.filter { $0.part != .old }.prefix(4) : []
         if !use.isEmpty { m.addItem(.separator()); add("Used the most since unplugged", nil); for u in use { add("\(u.name), \(BatteryUse.text(u.percent))", #selector(settings)); m.items.last?.image = u.part.map { NSImage(systemSymbolName: $0.symbol, accessibilityDescription: nil) } ?? { let g = NSWorkspace.shared.icon(forFile: u.app.path); g.size = NSSize(width: 16, height: 16); return g }() } }
         m.addItem(.separator()); add("Stop charging at \(p.limit)%", #selector(limit), on: p.limitOn)
         if p.limitOn, p.limit < 100, i.percent < 100 || Charge.full.on { add("Charge to 100% just once", #selector(once), on: Charge.full.on) }
+        add("Low Power Mode at \(p.lowAt)%", #selector(lowAt), on: p.lowOn)
         m.addItem(.separator()); add("Battery settings…", #selector(settings))
     }
+    @objc private func lowAt() { if Store.shared.p.lowOn { Store.shared.p.lowOn = false } else { AppDelegate.shared.showWindow(.battery) } } // turning it on may need the password, which the page explains
     static func left(_ i: Charge.Info) -> String? {
         let s: Double
         if !i.plugged { s = IOPSGetTimeRemainingEstimate() } else if i.charging, let all = IOPSCopyPowerSourcesInfo()?.takeRetainedValue(), let list = IOPSCopyPowerSourcesList(all)?.takeRetainedValue() as? [CFTypeRef] {

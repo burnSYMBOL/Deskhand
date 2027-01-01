@@ -38,7 +38,7 @@ public readonly record struct Combo(uint Key, uint Mods)
 public enum HeldKey { Ctrl, Alt, Shift }
 
 /// <summary>What a shortcut does: put a window somewhere, or put a whole layout back.</summary>
-public readonly record struct Owner(Spot? Spot, string? Layout = null) { public static implicit operator Owner(Spot s) => new(s); }
+public readonly record struct Owner(Spot? Spot, string? Layout = null) { public static implicit operator Owner(Spot s) => new(s); /* the night light, which isn't about windows */ public static readonly Owner Night = new(null, "night light"); }
 
 /// <summary>Which keys do what: the ones Deskhand comes with, and the user's own.</summary>
 public static class Shortcuts
@@ -56,6 +56,7 @@ public static class Shortcuts
     /// <summary>The keys an action or a layout has now. Null when it has none.</summary>
     public static Combo? For(Owner o, Prefs p)
     {
+        if (o == Owner.Night) return p.NightKeys;
         if (o.Spot is not { } s) return p.Layouts.FirstOrDefault(l => l.Id == o.Layout)?.Keys;
         if (p.Keys.TryGetValue(s, out var own)) return own.Empty ? null : own;
         var k = All.FirstOrDefault(x => x.Spot == s);
@@ -64,8 +65,8 @@ public static class Shortcuts
         return new(k.Key, p.Lead | more);
     }
     /// <summary>Everything that can have keys: the places for windows, and the user's layouts.</summary>
-    public static IEnumerable<Owner> Owners(Prefs p) => All.Select(k => (Owner)k.Spot).Concat(p.Layouts.Select(l => new Owner(null, l.Id)));
-    public static string Name(Owner o, Prefs p) => o.Spot is { } s ? s.Label() : p.Layouts.FirstOrDefault(l => l.Id == o.Layout)?.Name ?? "";
+    public static IEnumerable<Owner> Owners(Prefs p) => All.Select(k => (Owner)k.Spot).Concat(p.Layouts.Select(l => new Owner(null, l.Id))).Append(Owner.Night);
+    public static string Name(Owner o, Prefs p) => o.Spot is { } s ? s.Label() : o == Owner.Night ? "Night light" : p.Layouts.FirstOrDefault(l => l.Id == o.Layout)?.Name ?? "";
     /// <summary>Something else with the same keys.</summary>
     public static Owner? Twin(Owner o, Combo c, Prefs p) { foreach (var k in Owners(p)) if (k != o && For(k, p) == c) return k; return null; }
 

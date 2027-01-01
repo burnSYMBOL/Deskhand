@@ -110,6 +110,7 @@ final class Ask: ObservableObject {
         if !p.askOn || !p.netOn { wants = []; later = [] } else { wants.removeAll { p.askKnown.contains($0.path) }; later.subtract(p.askKnown) }
         show()
     }
+    var height: CGFloat { panel?.frame.height ?? 0 }
     private func show() {
         guard !wants.isEmpty || !news.isEmpty else { panel?.orderOut(nil); panel = nil; return }
         if panel == nil {

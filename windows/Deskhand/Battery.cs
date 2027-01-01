@@ -156,7 +156,7 @@ public static unsafe class BatteryUse
                 if (_last is not { } was) { if (b.Plugged) _fresh = true; else { if (b.Percent > Left) _fresh = true; Left = b.Percent; _last = (Journal.Clock, b.Percent, Counts(), DateTime.UtcNow.ToFileTimeUtc(), Busy(), Meter.Read(), Meter.Holds().Left, false); _slept = 0; } return; }
                 if (b.Percent == was.Percent && !b.Plugged && !end) return;
                 var now = Counts(); double busy = Busy(); var power = Meter.Read(); var held = Meter.Holds();
-                Write(Drains(was.Counts, now, was.Clock, busy - was.Busy, Meter.Between(was.Power, power), _slept, held.Full, Gone(was.Percent - b.Percent, was.Whole && !b.Plugged && !end ? 0 : was.Held, held.Left, held.Full), Journal.Clock - was.At, Journal.Clock, _fresh, Owner)); _slept = 0;
+                Write(Drains(was.Counts, now, was.Clock, busy - was.Busy, Meter.Between(was.Power, power), _slept, held.Full, Gone(was.Percent - b.Percent, was.Whole && !b.Plugged && !end ? 0 : was.Held, held.Left, held.Full), Journal.Clock - was.At, Journal.Clock, _fresh, Owner)); _slept = 0; Hog.Look();
                 _fresh = b.Plugged; Left = b.Percent; _last = b.Plugged || end ? null : (Journal.Clock, b.Percent, now, DateTime.UtcNow.ToFileTimeUtc(), busy, power, held.Left, true);
             }
             catch (Exception e) { Program.Log("Battery use: " + e.Message); }
@@ -265,10 +265,10 @@ public static unsafe class BatteryUse
 /// <summary>The page "Battery", for PCs that have one.</summary>
 public sealed partial class MainWindow
 {
-    int _use = 1; StackPanel? _useRows; string _useShown = ""; (long At, Dictionary<uint, BatteryUse.Count> Counts, double Busy, Meter.Count Power)? _useBefore; (double Watts, List<BatteryUse.Share> Apps, bool Measured)? _nowUse; bool _meters; bool _reads; internal List<Drain>? Drains; TextBlock? _batPercent, _batWords; Border? _batFill; Grid? _batBar;
+    bool _batPlugged; int _use = 1; StackPanel? _useRows; string _useShown = ""; (long At, Dictionary<uint, BatteryUse.Count> Counts, double Busy, Meter.Count Power)? _useBefore; (double Watts, List<BatteryUse.Share> Apps, bool Measured)? _nowUse; bool _meters; bool _reads; internal List<Drain>? Drains; TextBlock? _batPercent, _batWords; Border? _batFill; Grid? _batBar;
     Control BatteryPage()
     {
-        var b = Battery.Read() ?? default; _useShown = ""; _meters = Meter.Read().Known;
+        if (Battery.Read() is not { } b) return Ui.Col(16, Head("Battery", "How full the batteries of your Bluetooth devices are."), GadgetCard()); _batPlugged = b.Plugged; _useShown = ""; _meters = Meter.Read().Known;
         _batPercent = Ui.T("", 40, FontWeight.SemiBold); _batWords = Ui.T("", 13.5, c: Ui.B(Ui.Soft)); _batWords.VerticalAlignment = VerticalAlignment.Bottom; _batWords.Margin = new(0, 0, 0, 8);
         _batFill = new Border { Background = Ui.B(Ui.Deep), CornerRadius = new(7) }; _batBar = new Grid { Height = 18, Children = { new Border { Background = Ui.B(Ui.Line), CornerRadius = new(7), [Grid.ColumnSpanProperty] = 2 }, _batFill } };
         _useRows = new StackPanel { Margin = new(0, 4, 0, 8) };
@@ -277,8 +277,8 @@ public sealed partial class MainWindow
         var head = new Border { Padding = new(16, 9), Child = Ui.Split(Ui.T(_meters ? "What used the battery" : "What worked while on battery", 13.5, FontWeight.Medium), Ui.Row(8, pick, more)) };
         FillBattery(b); FillUse(); if (!Program.Headless) Avalonia.Threading.Dispatcher.UIThread.Post(BatteryLook);
         return Ui.Col(16, Head("Battery", "See how full it is, and what has been using it."),
-            Ui.Box(new Border { Padding = new(20, 16), Child = Ui.Col(12, Ui.Row(12, _batPercent, _batWords), _batBar) }),
-            Ui.CardOf(head, _useRows, Ui.Option("Keep track of battery use", "Off by default. Kept only on this PC, for 30 days", Prefs.Now.BatteryUse, v => { Set(p => p.BatteryUse = v); _useShown = ""; FillUse(); })),
+            Ui.Box(new Border { Padding = new(20, 16), Child = Ui.Col(12, Ui.Row(12, _batPercent, _batWords), _batBar) }), SaverCard(b), GadgetCard(),
+            Ui.CardOf(head, _useRows, Ui.Option("Keep track of battery use", "Off by default. Kept only on this PC, for 30 days", Prefs.Now.BatteryUse, v => { Set(p => p.BatteryUse = v); _useShown = ""; if (!v) Set(p => p.HogOn = false); Refresh(); }), Ui.Option("Tell me when an app uses a lot of battery", "When it takes far more than it usually does. Goes by what is recorded, so that is turned on too", Prefs.Now.HogOn, v => { Set(p => { p.HogOn = v; p.BatteryUse |= v; }); _useShown = ""; Refresh(); })),
             Ui.Note(_meters ? "The PC measures what its processor uses. Each program's part goes by how much work it gave the processor. Windows has no meter for the screen, so it is together with Wi-Fi and the other parts." : "This PC doesn't let apps measure energy, so this goes by how much work each program gave the processor. The screen isn't counted, and it often takes the most."));
     }
     void FillBattery(Battery b)
@@ -292,7 +292,7 @@ public sealed partial class MainWindow
         if (_reads || Program.Headless || _page != "Battery") return; _reads = true;
         try
         {
-            if (Battery.Read() is { } b) FillBattery(b); int use = _use;
+            if (Battery.Read() is { } b) { if (b.Plugged != _batPlugged) { Refresh(); return; } FillBattery(b); SaverLook(); } GadgetLook(); if (_batPercent == null) return; int use = _use;
             if (use > 0) { var l = await Task.Run(BatteryUse.Load); if (l.Count != Drains?.Count) { Drains = l; _useShown = ""; } }
             else
             {

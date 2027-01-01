@@ -16,6 +16,7 @@ public sealed class Facts
     public List<string> AwakeApps { get; set; } = [];
     public bool AnyAwake => Awake || AwakeApps.Count > 0;
     public string? LayoutNote { get; set; }
+    public string? SaverTrouble { get; set; }
 }
 
 /// <summary>
@@ -45,7 +46,7 @@ public static class Side
         }
         catch (Exception e) { Program.Log("The window did not open: " + e.Message); }
     }
-    static void Closed(Process p) { if (_p != p) return; _p = null; _to = null; Input.Paused = false; _asked?.TrySetResult(false); p.Dispose(); }
+    static void Closed(Process p) { if (_p != p) return; _p = null; _to = null; Input.Paused = false; _asked?.TrySetResult(false); p.Dispose(); App.Closed(); }
     static void Send(string word, string json) { try { _to?.WriteLine(word + " " + json); _to?.Flush(); } catch (Exception e) when (e is IOException or ObjectDisposedException or InvalidOperationException) { } }
 
     static async void Got(string line)
@@ -65,6 +66,7 @@ public static class Side
                 case "clearuse": BatteryUse.Clear(); break;
                 case "layout": Layouts.Put(rest); break;
                 case "savelayout": Layouts.Save(rest == "" ? null : rest); break;
+                case "installed": Installed.Open(); App.Quit(); break;
                 case "restart": Updater.StartAgain(); App.Quit(); break;
                 case "awake": if (int.TryParse(rest, out int n) && n >= 0) Awake.Start(n); else Awake.Stop(); break;
             }
@@ -77,7 +79,7 @@ public static class Side
         if (!Dispatcher.UIThread.CheckAccess()) { Dispatcher.UIThread.Post(Tell); return; } // a timer made on another thread would never run
         if (_p == null || _telling) return;
         _telling = true;
-        DispatcherTimer.RunOnce(() => { _telling = false; var f = JsonSerializer.Serialize(new Facts { Taken = [.. Input.Taken], Used = Passes.Used, Trouble = Trouble, Awake = Awake.On, AwakeUntil = Awake.Until, AwakeApps = Awake.Apps, LayoutNote = Layouts.Note }); if (f != _told) { _told = f; Send("facts", f); } }, TimeSpan.FromMilliseconds(50));
+        DispatcherTimer.RunOnce(() => { _telling = false; var f = JsonSerializer.Serialize(new Facts { Taken = [.. Input.Taken], Used = Passes.Used, Trouble = Trouble, Awake = Awake.On, AwakeUntil = Awake.Until, AwakeApps = Awake.Apps, LayoutNote = Layouts.Note, SaverTrouble = Saver.Trouble }); if (f != _told) { _told = f; Send("facts", f); } }, TimeSpan.FromMilliseconds(50));
     }
     /// <summary>Has the window ask for administrator rights. Windows only shows that question right away for the program in front.</summary>
     public static async Task<bool> Raise(string args)

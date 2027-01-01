@@ -96,7 +96,7 @@ enum Engine {
     static func apply() {
         if AX.trusted { Taps.shared.start() }
         HotKeys.shared.update(); TextBar.shared.update(); MissionControl.shared.update(); QuitOnClose.shared.update(); Passes.shared.update(); Firewall.shared.update(); SeamDrag.shared.changed(); Pointer.shared.update()
-        MenuCalendar.shared.update(); BatteryIcon.shared.update(); BatteryUse.shared.update(); Cup.shared.update(); Awake.shared.apps(); Homes.shared.apps(); StartNews.shared.update(); Charge.news(); Charge.update(); Bright.shared.update(); PowerNews.shared.update(); Journal.shared.set(Store.shared.p.logOn); DispatchQueue.main.async { BlackBar.shared.update() } // after the icons are there
+        MenuCalendar.shared.update(); BatteryIcon.shared.update(); BatteryUse.shared.update(); Cup.shared.update(); Awake.shared.apps(); Homes.shared.apps(); StartNews.shared.update(); Charge.news(); Charge.update(); Bright.shared.update(); Night.shared.update(); PowerNews.shared.update(); LowPower.news(); Volumes.shared.update(); Outputs.shared.update(); Spy.shared.update(); DataUse.shared.update(); Journal.shared.set(Store.shared.p.logOn); DispatchQueue.main.async { BlackBar.shared.update() } // after the icons are there
     }
     static func apply(_ old: Prefs, _ new: Prefs) {
         if old.snapOn != new.snapOn || old.hotkeysOn != new.hotkeysOn || old.keys != new.keys || old.layouts.map(\.id) != new.layouts.map(\.id) || old.lead != new.lead || old.snapSkips != new.snapSkips { HotKeys.shared.update() }
@@ -114,15 +114,21 @@ enum Engine {
         if old.logOn != new.logOn { Journal.shared.set(new.logOn) }
         if old.netOn != new.netOn || old.netStays != new.netStays || old.blocked != new.blocked { Guard.update() }
         if old.blackBar != new.blackBar || old.blackRound != new.blackRound || old.blackNotchOnly != new.blackNotchOnly { BlackBar.shared.update() }
-        if old.calendarOn != new.calendarOn || old.calendarText != new.calendarText { MenuCalendar.shared.update(); BlackBar.shared.attach() }
-        if old.batteryIcon != new.batteryIcon { BatteryIcon.shared.update(); BlackBar.shared.attach() }
+        if old.calendarOn != new.calendarOn || old.calendarText != new.calendarText { MenuCalendar.shared.update() }
+        if old.batteryIcon != new.batteryIcon { BatteryIcon.shared.update() }
         if old.batteryUse != new.batteryUse { BatteryUse.shared.update() }
         if old.awakeIcon != new.awakeIcon { Cup.shared.update() }
         if old.awakeApps != new.awakeApps { Awake.shared.apps() }
         if old.awakeScreen != new.awakeScreen { Awake.shared.again() }
         if old.limitOn != new.limitOn || old.limit != new.limit { Charge.update() }
         if old.brightOn != new.brightOn || old.brightLevel != new.brightLevel || old.brightBattery != new.brightBattery { Bright.shared.update(); PowerNews.shared.update() }
-        if old.menuIcon != new.menuIcon { AppDelegate.shared.updateMenu(); BlackBar.shared.attach() }
+        if old.nightOn != new.nightOn || old.nightStrong != new.nightStrong || old.nightColor != new.nightColor || old.nightTimed != new.nightTimed || old.nightFrom != new.nightFrom || old.nightTo != new.nightTo { Night.shared.update() }
+        if old.lowOn != new.lowOn || old.lowAt != new.lowAt { PowerNews.shared.update(); if old.lowOn { LowPower.news() } } // right after it is switched on, the helper comes first
+        if old.volumes != new.volumes { Volumes.shared.update() }
+        if old.soundOn != new.soundOn { Outputs.shared.update() }
+        if old.spyOn != new.spyOn { Spy.shared.update() }
+        if old.dataOn != new.dataOn { DataUse.shared.update() }
+        if old.menuIcon != new.menuIcon { MenuButton.shared.update() }
     }
 }
 
@@ -140,7 +146,6 @@ enum Imports {
 final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelegate {
     static let shared = AppDelegate()
     private var window: NSWindow?
-    private var item: NSStatusItem?
     private var bag = Set<AnyCancellable>()
 
     func applicationDidFinishLaunching(_ n: Notification) {
@@ -155,7 +160,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         Live.shared.refresh()
         Engine.apply(); Awake.shared.resume()
         Guard.takeOver()
-        updateMenu()
+        MenuButton.shared.update()
         Live.shared.listen()
         makeMainMenu()
         let atLogin = NSAppleEventManager.shared().currentAppleEvent?.paramDescriptor(forKeyword: keyAEPropData)?.enumCodeValue == keyAELaunchedAsLogInItem
@@ -170,7 +175,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         Store.defaults.set(Array(known), forKey: "unityAdded")
     }
 
-    func applicationWillTerminate(_ n: Notification) { if Role.window { return }; Side.shared.close(); BlackBar.shared.restore(); Bright.shared.stop(); Pointer.shared.restore(); Firewall.shared.stop(); Journal.shared.finish(); BatteryUse.shared.finish() }
+    func applicationWillTerminate(_ n: Notification) { if Role.window { return }; Side.shared.close(); BlackBar.shared.restore(); Bright.shared.stop(); Volumes.shared.stop(); Pointer.shared.restore(); Firewall.shared.stop(); Journal.shared.finish(); BatteryUse.shared.finish(); DataUse.shared.finish() }
 
     func applicationShouldHandleReopen(_ s: NSApplication, hasVisibleWindows: Bool) -> Bool { Role.window ? front(nil) : showWindow(); return false }
 
@@ -206,17 +211,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     /// With the window goes the whole program, and with that every bit of memory it used.
     func windowWillClose(_ n: Notification) { guard Role.window else { return }; Traffic.shared.stop(); KeyRecorder.shared.leave(); DispatchQueue.main.async { WindowSide.shared.finish() } }
 
-    var menuButton: NSStatusBarButton? { item?.button }
-    func closeMenu() { item?.menu?.cancelTracking() }
-    func updateMenu() {
-        guard Store.shared.p.menuIcon else { if let item { NSStatusBar.system.removeStatusItem(item) }; item = nil; return }
-        if item != nil { return }
-        let i = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
-        i.button?.image = Self.glyph()
-        i.button?.toolTip = "Deskhand"
-        let m = NSMenu(); m.delegate = self; i.menu = m
-        item = i
-    }
+    func closeMenu() { MenuButton.shared.item?.menu?.cancelTracking() }
     /// Two windows side by side, the right one raised.
     static func glyph() -> NSImage {
         let i = NSImage(size: NSSize(width: 18, height: 18), flipped: false) { _ in
@@ -230,6 +225,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     }
 
     func menuNeedsUpdate(_ m: NSMenu) {
+        if m.identifier?.rawValue == "sound" { SoundMenu.fill(m); return }
         m.removeAllItems()
         func add(_ t: String, _ sel: Selector?, on: Bool? = nil, tag: Any? = nil, symbol: String? = nil, to menu: NSMenu? = nil) {
             let i = NSMenuItem(title: t, action: sel, keyEquivalent: ""); i.target = self; i.representedObject = tag
@@ -239,6 +235,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         }
         if !AX.trusted { add("Finish setting up…", #selector(open(_:)), symbol: "exclamationmark.triangle"); m.addItem(.separator()) }
         if Store.shared.p.menuCalendar { m.addItem(MenuCalendar.entry(in: m)); m.addItem(.separator()) }
+        if let b = BatteryIcon.shared.entry() { m.addItem(b); add("Low Power Mode", #selector(lowPower), on: LowPower.on); m.addItem(.separator()) }
         let wm = NSMenu(); for s in [Spot.left, .right, .full, .almost, .pair, .restore] { add(s.label, #selector(snap(_:)), tag: s.rawValue, to: wm) }
         wm.addItem(.separator()); let more = NSMenu()
         for s in [Spot.top, .bottom, .topLeft, .topRight, .bottomLeft, .bottomRight, .leftThird, .middleThird, .rightThird, .leftTwoThirds, .rightTwoThirds, .center, .nextScreen] {
@@ -251,6 +248,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         for f in Page.features { add(f.title, #selector(toggle(_:)), on: Store.shared.p[keyPath: f.key!], tag: f.rawValue) }
         m.addItem(.separator())
         let am = NSMenu(); Awake.shared.fill(am); let ai = NSMenuItem(title: "Keep awake", action: nil, keyEquivalent: ""); ai.submenu = am; ai.state = Awake.shared.now.any ? .on : .off; m.addItem(ai)
+        let sm = NSMenu(); sm.delegate = self; sm.identifier = .init("sound"); let si = NSMenuItem(title: "Sound", action: nil, keyEquivalent: ""); si.submenu = sm; m.addItem(si)
+        add("Night light", #selector(toggle(_:)), on: Store.shared.p.nightOn, tag: Page.night.rawValue)
         if Bright.possible { add("Extra bright", #selector(toggle(_:)), on: Store.shared.p.brightOn, tag: Page.bright.rawValue) }
         m.addItem(.separator())
         add("Open Deskhand…", #selector(open(_:)))
@@ -258,6 +257,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     }
     /// The month is only kept while the menu is open.
     func menuDidClose(_ m: NSMenu) { DispatchQueue.main.async { m.items.first { $0.view != nil }?.view = nil } }
+    @objc private func lowPower() { LowPower.set(!LowPower.on) }
     @objc private func snap(_ i: NSMenuItem) { if let r = i.representedObject as? String, let s = Spot(rawValue: r) { Snapper.shared.act(s) } }
     @objc private func toggle(_ i: NSMenuItem) { if let r = i.representedObject as? String, let k = Page(rawValue: r)?.key { Store.shared.p[keyPath: k].toggle() } }
     @objc private func open(_ i: Any) { showWindow() }

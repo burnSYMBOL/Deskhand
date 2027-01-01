@@ -1,4 +1,4 @@
-// Deskhand's charge limit for less than 80 percent. Runs as root, because only root may work the switch in the battery chip.
+// Deskhand's charge limit for less than 80 percent, and the switch for Low Power Mode. Runs as root, because only root may work those.
 // macOS starts it with the Mac while a limit is set, and otherwise only when Deskhand has something to say. It sleeps until macOS reports a change.
 #include <IOKit/ps/IOPowerSources.h>
 #include <IOKit/ps/IOPSKeys.h>
@@ -6,6 +6,8 @@
 #include <IOKit/IOMessage.h>
 #include <dispatch/dispatch.h>
 #include <signal.h>
+#include <spawn.h>
+#include <sys/wait.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <sys/stat.h>
@@ -53,11 +55,21 @@ static void keep(void) {
     FILE *f = fopen(File, "w"); if (f) { fprintf(f, "%d\n", limit); fclose(f); }
 }
 static void leave(void) { dh_smc_hold(smc, false); exit(0); } // the Mac charges as usual without this program
+static bool low(bool on, bool charger) { // Low Power Mode, the switch in System Settings
+    char *a[] = {"/usr/bin/pmset", charger ? "-c" : "-b", "lowpowermode", on ? "1" : "0", NULL}, *none[] = {NULL}; pid_t p; int s;
+    return posix_spawn(&p, a[0], NULL, NULL, a, none) == 0 && waitpid(p, &s, 0) == p && WIFEXITED(s) && WEXITSTATUS(s) == 0;
+}
 static void message(xpc_connection_t c, xpc_object_t m) {
     if (xpc_get_type(m) != XPC_TYPE_DICTIONARY) return;
     struct stat s; uid_t who = xpc_connection_get_euid(c); // only the person at the screen
     xpc_object_t r = xpc_dictionary_create_reply(m); bool ok = false; int64_t want = xpc_dictionary_get_int64(m, "limit");
-    if ((who == 0 || (stat("/dev/console", &s) == 0 && s.st_uid == who)) && want >= 20 && want <= 100) { limit = (int)want; once = xpc_dictionary_get_bool(m, "once"); holding = false; keep(); ok = work(); }
+    bool here = who == 0 || (stat("/dev/console", &s) == 0 && s.st_uid == who);
+    if (xpc_dictionary_get_value(m, "low")) {
+        if (r) { xpc_dictionary_set_bool(r, "low", here && low(xpc_dictionary_get_bool(m, "low"), xpc_dictionary_get_bool(m, "charger"))); xpc_connection_send_message(c, r); xpc_release(r); }
+        if (limit >= 100) { dh_smc_hold(smc, false); xpc_connection_send_barrier(c, ^{ leave(); }); }
+        return;
+    }
+    if (here && want >= 20 && want <= 100) { limit = (int)want; once = xpc_dictionary_get_bool(m, "once"); holding = false; keep(); ok = work(); }
     if (r) { xpc_dictionary_set_bool(r, "ok", ok); xpc_connection_send_message(c, r); xpc_release(r); }
     if (limit >= 100) { dh_smc_hold(smc, false); xpc_connection_send_barrier(c, ^{ leave(); }); }
 }

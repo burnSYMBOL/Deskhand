@@ -49,7 +49,7 @@ final class Awake {
             t.resume(); end = t
         }
         if now.any || held { hold() }
-        Side.shared.tell(); AppDelegate.shared.updateMenu(); Cup.shared.update()
+        Side.shared.tell(); Cup.shared.update()
     }
     /// What the user turned on outlasts Deskhand: an update or a restart of the Mac must not end it unnoticed. Only turning it off or its end time does, and never an app that opens or quits.
     private func remember() {

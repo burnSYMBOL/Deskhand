@@ -111,7 +111,7 @@ public static class Backup
     static readonly System.Text.Json.JsonSerializerOptions Json = new() { WriteIndented = true, PropertyNameCaseInsensitive = true, PropertyNamingPolicy = System.Text.Json.JsonNamingPolicy.CamelCase };
     public static string Write(Prefs p, bool login)
     {
-        var copy = Prefs.Parse(p.Text()); copy.Passes = []; copy.AskKnown = []; // those belong to this moment and this PC
+        var copy = Prefs.Parse(p.Text()); copy.Passes = []; copy.AskKnown = []; copy.SaverForce = 0; copy.SaverOwn = -1; copy.Portable = copy.TrayTold = false; // those belong to this moment and this PC
         return System.Text.Json.JsonSerializer.Serialize(new Doc { Version = Program.Version, Login = login, Settings = System.Text.Json.JsonDocument.Parse(copy.Text()).RootElement }, Json);
     }
     /// <summary>The settings in a file, or why they can't be used.</summary>
@@ -127,6 +127,8 @@ public static class Backup
     static Prefs Tidy(Prefs p)
     {
         p.Gap = double.IsFinite(p.Gap) ? Math.Clamp(p.Gap, 0, 24) : 6; p.Passes = []; p.AskKnown = []; p.Welcomed = true; p.AwakeMinutes = Math.Clamp(p.AwakeMinutes, 0, 1440);
+        p.SaverForce = 0; p.SaverOwn = Prefs.Now.SaverOwn; p.Portable = Prefs.Now.Portable; p.TrayTold = Prefs.Now.TrayTold; p.LowAt = Math.Clamp(p.LowAt / 5 * 5, 5, 95); p.NightFrom = Math.Clamp(p.NightFrom, 0, 1439); p.NightTo = Math.Clamp(p.NightTo, 0, 1439); p.NightStrong = Part(p.NightStrong, .5); p.NightColor = Part(p.NightColor, .3); if (!DataUse.Spans.Any(s => s.Days == p.DataDays)) p.DataDays = 1;
+        static double Part(double v, double or) => double.IsFinite(v) ? Math.Clamp(v, 0, 1) : or;
         p.Layouts = [.. (p.Layouts ?? []).Where(l => l is { Sound: true })]; p.AwakeApps ??= []; p.Homes = [.. (p.Homes ?? []).Where(h => h is { Sound: true }).DistinctBy(h => h.App.Id)];
         if (!Shortcuts.GoodLead(p.Lead)) p.Lead = Shortcuts.FirstLead; if (Accent.Read(p.Accent) == null) p.Accent = Accent.First;
         p.Buttons = [.. p.Buttons.DistinctBy(b => b.Id)];

@@ -9,7 +9,8 @@ final class Bright {
     static let least = 1.1, most = 1.6
     typealias Table = [[CGGammaValue]]
     private var pixels: [CGDirectDisplayID: NSWindow] = [:], normal: [CGDirectDisplayID: Table] = [:]
-    private(set) var level: [CGDirectDisplayID: Double] = [:]
+    private(set) var level: [CGDirectDisplayID: Double] = [:] // how far each screen is lifted
+    private(set) var tone: [CGDirectDisplayID: [Double]] = [:] // what each color is multiplied with in all: the lift and the night light
     private var tokens: [Any] = []
     var on: Bool { !pixels.isEmpty }
 
@@ -26,32 +27,36 @@ final class Bright {
         let screens = want ? NSScreen.screens.filter(Self.able) : []
         for id in pixels.keys where !screens.contains(where: { $0.id == id }) { end(id) }
         if !want { Panel.putBack() }
-        guard !screens.isEmpty else { tokens.forEach { NotificationCenter.default.removeObserver($0); NSWorkspace.shared.notificationCenter.removeObserver($0) }; tokens = []; return }
+        for id in Array(normal.keys) where pixels[id] == nil && (tint == Night.none || !NSScreen.screens.contains { $0.id == id }) { end(id) }
+        guard !screens.isEmpty || tint != Night.none else { tokens.forEach { NotificationCenter.default.removeObserver($0); NSWorkspace.shared.notificationCenter.removeObserver($0) }; tokens = []; return }
         if tokens.isEmpty {
             tokens = [NSWorkspace.didWakeNotification, NSWorkspace.screensDidWakeNotification].map { NSWorkspace.shared.notificationCenter.addObserver(forName: $0, object: nil, queue: .main) { [weak self] _ in self?.fit() } }
             tokens.append(NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main) { [weak self] _ in self?.update() })
         }
         for s in screens where pixels[s.id] == nil { if let w = Self.pixel(s) { normal[s.id] = Self.table(s.id); pixels[s.id] = w; Panel.full(s.id) } }
+        if tint != Night.none { for s in NSScreen.screens where normal[s.id] == nil { normal[s.id] = Self.table(s.id) } }
         fit()
     }
+    /// The night light's color, which goes into the same table.
+    var tint = Night.none { didSet { if tint != oldValue { update() } } }
     /// Lifts the colors as far as the screen allows right now. macOS takes some of the range away when the screen gets hot.
     private func fit() {
         for s in NSScreen.screens {
-            guard let w = pixels[s.id], let now = Self.table(s.id), var base = normal[s.id] else { continue }
-            let k = Self.lift(Store.shared.now.brightLevel, range: s.maximumExtendedDynamicRangeColorComponentValue), had = level[s.id] ?? 1
-            let corner = NSPoint(x: s.frame.minX, y: s.frame.maxY - 1); if w.frame.origin != corner { w.setFrameOrigin(corner) }
+            guard let now = Self.table(s.id), var base = normal[s.id] else { continue }; let w = pixels[s.id]
+            let k = w == nil ? 1 : Self.lift(Store.shared.now.brightLevel, range: s.maximumExtendedDynamicRangeColorComponentValue), all = tint.map { $0 * k }, had = tone[s.id] ?? Night.none
+            let corner = NSPoint(x: s.frame.minX, y: s.frame.maxY - 1); if let w, w.frame.origin != corner { w.setFrameOrigin(corner) }
             let ours = Self.same(now, base, had)
             if !ours { base = now; normal[s.id] = now } // a new color profile, or macOS started over after sleep
-            if ours, abs(k - had) < 0.001 { continue }
-            level[s.id] = k; Self.set(s.id, base, k)
+            level[s.id] = k; if ours, zip(all, had).allSatisfy({ abs($0 - $1) < 0.001 }) { continue }
+            tone[s.id] = all; Self.set(s.id, base, all)
         }
     }
     private func end(_ id: CGDirectDisplayID) {
-        if let t = normal[id], let now = Self.table(id), Self.same(now, t, level[id] ?? 1) { Self.set(id, t, 1) }
-        pixels[id]?.orderOut(nil); pixels[id] = nil; normal[id] = nil; level[id] = nil
+        if let t = normal[id], let now = Self.table(id), Self.same(now, t, tone[id] ?? Night.none) { Self.set(id, t, tint) }
+        pixels[id]?.orderOut(nil); pixels[id] = nil; level[id] = nil; if tint == Night.none { normal[id] = nil; tone[id] = nil } else { tone[id] = tint }
     }
     /// Deskhand closes.
-    func stop() { for id in Array(pixels.keys) { end(id) }; Panel.putBack() }
+    func stop() { tint = Night.none; for id in Array(normal.keys) { end(id) }; Panel.putBack() }
 
     // MARK: The color table. Only one with 256 steps may go past full: macOS cuts a finer one off there.
 
@@ -59,9 +64,9 @@ final class Bright {
         var r = [CGGammaValue](repeating: 0, count: 256), g = r, b = r, n: UInt32 = 0
         return CGGetDisplayTransferByTable(id, 256, &r, &g, &b, &n) == .success && n == 256 ? [r, g, b] : nil
     }
-    private static func set(_ id: CGDirectDisplayID, _ t: Table, _ k: Double) { let x = t.map { $0.map { $0 * Float(k) } }; CGSetDisplayTransferByTable(id, 256, x[0], x[1], x[2]) }
+    private static func set(_ id: CGDirectDisplayID, _ t: Table, _ k: [Double]) { let x = zip(t, k).map { c, k in c.map { $0 * Float(k) } }; CGSetDisplayTransferByTable(id, 256, x[0], x[1], x[2]) }
     /// Whether the screen still has the table Deskhand gave it. Goes by the middle, which is never cut off.
-    static func same(_ now: Table, _ base: Table, _ k: Double) -> Bool { (0..<3).allSatisfy { c in [64, 128].allSatisfy { abs(now[c][$0] - base[c][$0] * Float(k)) < 0.004 } } }
+    static func same(_ now: Table, _ base: Table, _ k: [Double]) -> Bool { (0..<3).allSatisfy { c in [64, 128].allSatisfy { abs(now[c][$0] - base[c][$0] * Float(k[c])) < 0.004 } } }
 
     private static func pixel(_ s: NSScreen) -> NSWindow? {
         guard let d = MTLCreateSystemDefaultDevice(), let q = d.makeCommandQueue() else { return nil }

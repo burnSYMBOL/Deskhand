@@ -91,6 +91,7 @@ final class BatteryUse {
         guard i.percent != was.percent || i.plugged || end else { return } // only the time left has changed
         let now = Self.counts(), chip = Self.chip(), load = Load.read(); light.mark()
         write(Self.drains(was.counts, now, rest: Self.rest(was.chip, chip, screen: light.joules, asleep: slept), real: Load.joules(was.load, load).map { $0 + slept }, percent: Double(max(0, was.percent - i.percent)), full: i.full, seconds: Date().timeIntervalSince(was.at), at: Date(), fresh: fresh, owner: Self.owner))
+        if !i.plugged, !end { Hog.look() }
         fresh = i.plugged; Self.left = i.percent; light.start(); slept = 0
         if i.plugged || end { last = nil } else { last = (at: Date(), percent: i.percent, counts: was.counts.merging(now) { $1 }, chip: chip, load: load) } // a group without programs at the moment keeps its number
     }

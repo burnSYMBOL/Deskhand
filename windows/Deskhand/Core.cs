@@ -191,7 +191,28 @@ public sealed class Prefs
     }
     public void Let(Pass p) => Passes = [.. Passes.Where(x => x.App != p.App), p];
     public string Accent { get; set; } = Deskhand.Accent.First;
-    public bool Tray { get; set; } = true;
+    /// <summary>What shows by the clock. Any of the three together; without one it is Deskhand's own icon.</summary>
+    public bool FaceHand { get; set; } = true;
+    public bool FaceDay { get; set; }
+    public bool FaceBattery { get; set; }
+    public bool Portable { get; set; } // leave it where it was opened, don't offer to install it
+    public bool TrayTold { get; set; } // where Deskhand goes when its window closes was said once
+    public bool HogOn { get; set; }
+    /// <summary>The energy saver below a percentage, whether it was switched on (1) or off (2) until the charger comes, and the user's own number meanwhile (-1: Windows has it).</summary>
+    public bool LowOn { get; set; }
+    public int LowAt { get; set; } = 30;
+    public int SaverForce { get; set; }
+    public int SaverOwn { get; set; } = -1;
+    public bool NightOn { get; set; }
+    public double NightStrong { get; set; } = .5;
+    public double NightColor { get; set; } = .3;
+    public bool NightTimed { get; set; }
+    public int NightFrom { get; set; } = 21 * 60; // minutes after midnight
+    public int NightTo { get; set; } = 7 * 60;
+    public Combo? NightKeys { get; set; }
+    public bool SpyOn { get; set; }
+    public bool NetData { get; set; } // the page shows how much each app used
+    public int DataDays { get; set; } = 1;
     public bool Welcomed { get; set; }
 
     public static Prefs Now { get; private set; } = new();
@@ -202,6 +223,7 @@ public sealed class Prefs
 
     public void Own(Owner o, Combo? c)
     {
+        if (o == Owner.Night) { NightKeys = c is { Empty: false } ? c : null; return; }
         if (o.Spot is not { } s) { Layouts = [.. Layouts.Select(l => l.Id == o.Layout ? l with { Keys = c is { Empty: false } ? c : null } : l)]; return; }
         var k = new Dictionary<Spot, Combo>(Keys); if (c is { } v) k[s] = v; else k.Remove(s); Keys = k;
     }

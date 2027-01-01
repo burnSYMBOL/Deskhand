@@ -13,9 +13,10 @@ struct Facts: Codable, Equatable {
     var trusted = false, taken: [String] = [], mice: [String] = [], recent: [Quit] = []
     var stops: [String: Int] = [:], lastStop: [String: Date] = [:], used: [String: Int] = [:]
     var awake = Awake.State(), limitTrouble: String?, full = Charge.Full(), layoutNote: String?
+    var lowBusy = false, lowTrouble: String?, dataAt: Date?
 }
 enum ToWindow: Codable { case prefs(Prefs), facts(Facts), show(String?), stopped(pid_t, String, String, Int) }
-enum ToMain: Codable { case prefs(Prefs), paused(Bool), watching(Bool), trust, quit, awake(Int?), fullOnce(Bool), limitAgain, clearLog, clearUse, layout(String), layoutSave(String?), restart }
+enum ToMain: Codable { case prefs(Prefs), paused(Bool), watching(Bool), trust, quit, awake(Int?), fullOnce(Bool), limitAgain, clearLog, clearUse, layout(String), layoutSave(String?), restart, lowPower(Bool), lowReady, dataNow, clearData }
 
 /// Lines of JSON over a pipe.
 final class Wire<In: Decodable, Out: Encodable> {
@@ -43,6 +44,7 @@ final class Wire<In: Decodable, Out: Encodable> {
 final class Side {
     static let shared = Side()
     private var task: Process?, wire: Wire<ToMain, ToWindow>?, told: Facts?, telling = false, hearing = false
+    private var dataAt: Date?
     private(set) var watching = false // the page with the connections is open
     var open: Bool { task != nil }
     var quitHere: () -> Void = { NSApp.terminate(nil) } // the checks put something else here
@@ -81,6 +83,10 @@ final class Side {
         case .clearUse: BatteryUse.shared.clear()
         case .layout(let id): Layouts.shared.put(id)
         case .layoutSave(let id): Layouts.shared.save(over: id)
+        case .lowPower(let on): LowPower.set(on)
+        case .lowReady: LowPower.ready()
+        case .dataNow: DataUse.shared.refresh { self.dataAt = Date(); self.tell() }
+        case .clearData: DataUse.shared.clear()
         case .restart: Updater.startAgain(); quitHere()
         }
     }
@@ -93,6 +99,7 @@ final class Side {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { [self] in
             telling = false
             var f = Facts(trusted: AX.trusted, taken: HotKeys.shared.taken, mice: Pointer.shared.mice, recent: QuitOnClose.shared.recent.map { .init(name: $0.name, at: $0.at) }, used: Passes.shared.used, awake: Awake.shared.now, limitTrouble: Charge.trouble, full: Charge.full, layoutNote: Layouts.shared.note)
+            f.lowBusy = LowPower.busy; f.lowTrouble = LowPower.trouble; f.dataAt = dataAt
             if watching { f.stops = Firewall.shared.stops; f.lastStop = Firewall.shared.lastStop }
             if f != told { told = f; wire?.send(.facts(f)) }
         }

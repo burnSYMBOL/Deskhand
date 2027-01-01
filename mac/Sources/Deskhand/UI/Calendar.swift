@@ -15,21 +15,14 @@ struct Month: Equatable {
     static func names(_ c: Calendar = .current) -> [String] { let n = c.veryShortStandaloneWeekdaySymbols; return (0..<7).map { n[($0 + c.firstWeekday - 1) % 7] } }
 }
 
-/// The calendar in Deskhand's menu, and the optional icon of its own in the menu bar. macOS says when a new day starts, so it never has to look at the clock.
-final class MenuCalendar: NSObject, NSPopoverDelegate {
+/// The calendar in Deskhand's menu, and the day on Deskhand's button. macOS says when a new day starts, so it never has to look at the clock.
+final class MenuCalendar: NSObject {
     static let shared = MenuCalendar()
-    private var item: NSStatusItem?, pop: NSPopover?, tokens: [Any] = []
+    private var tokens: [Any] = []
     func update() {
-        let p = Store.shared.now
-        guard p.calendarOn else { pop?.close(); if let item { NSStatusBar.system.removeStatusItem(item) }; item = nil; tokens.forEach(NotificationCenter.default.removeObserver); tokens = []; return }
-        if item == nil {
-            let i = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength); i.autosaveName = "deskhand.calendar"; i.button?.target = self; i.button?.action = #selector(click); item = i
-            for n in [Notification.Name.NSCalendarDayChanged, .NSSystemClockDidChange, .NSSystemTimeZoneDidChange, NSLocale.currentLocaleDidChangeNotification] { tokens.append(NotificationCenter.default.addObserver(forName: n, object: nil, queue: .main) { [weak self] _ in self?.update() }) }
-        }
-        let now = Date()
-        item?.button?.image = p.calendarText ? nil : Self.icon(Calendar.current.component(.day, from: now))
-        item?.button?.title = p.calendarText ? now.formatted(.dateTime.weekday(.abbreviated).month(.abbreviated).day()) : ""
-        item?.button?.toolTip = now.formatted(date: .complete, time: .omitted)
+        if Store.shared.now.calendarOn { if tokens.isEmpty { for n in [Notification.Name.NSCalendarDayChanged, .NSSystemClockDidChange, .NSSystemTimeZoneDidChange, NSLocale.currentLocaleDidChangeNotification] { tokens.append(NotificationCenter.default.addObserver(forName: n, object: nil, queue: .main) { _ in MenuButton.shared.update() }) } } }
+        else { tokens.forEach(NotificationCenter.default.removeObserver); tokens = [] }
+        MenuButton.shared.update()
     }
     static func entry(in m: NSMenu) -> NSMenuItem {
         let i = NSMenuItem(title: "Calendar", action: nil, keyEquivalent: ""), v = NSHostingView(rootView: CalendarView(done: { [weak m] in m?.cancelTracking() }).frame(maxWidth: .infinity))
@@ -44,15 +37,6 @@ final class MenuCalendar: NSObject, NSPopoverDelegate {
         }
         i.isTemplate = true; return i
     }
-    var button: NSStatusBarButton? { item?.button }
-    func press() { click() }
-    @objc private func click() {
-        if let pop { pop.close(); return }
-        guard let b = item?.button else { return }
-        let p = NSPopover(); p.behavior = .transient; p.delegate = self; p.contentViewController = NSHostingController(rootView: CalendarView()); p.show(relativeTo: b.bounds, of: b, preferredEdge: .minY); pop = p
-        p.contentViewController?.view.window?.makeKey()
-    }
-    func popoverDidClose(_ n: Notification) { pop?.contentViewController = nil; pop = nil }
 }
 
 struct CalendarView: View {

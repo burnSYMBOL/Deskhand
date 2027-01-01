@@ -52,7 +52,7 @@ static unsafe class Input
         try
         {
             if (m == Win.WM_INPUT) Raw(l);
-            else if (m == Win.WM_HOTKEY && w >= 0 && w < _owners.Length) { if (_owners[w].Spot is { } spot) Mover.Do(spot); else Layouts.Put(_owners[w].Layout!); }
+            else if (m == Win.WM_HOTKEY && w >= 0 && w < _owners.Length) { if (_owners[w].Spot is { } spot) Mover.Do(spot); else if (_owners[w] == Owner.Night) Avalonia.Threading.Dispatcher.UIThread.Post(Night.Flip); else Layouts.Put(_owners[w].Layout!); }
             else if (m == Win.WM_APP) SetKeys();
         }
         catch (Exception e) { Program.Log("Input: " + e.Message); }
@@ -65,7 +65,7 @@ static unsafe class Input
         var p = Prefs.Now;
         // An app that is left alone gets its keys back while it is in front.
         bool want = p.SnapOn && p.HotkeysOn && !_paused && !Mover.Skips(Win.GetForegroundWindow());
-        var owners = Shortcuts.Owners(p).ToArray(); var next = owners.Select(o => want ? Shortcuts.For(o, p) : null).ToArray();
+        var owners = Shortcuts.Owners(p).ToArray(); var next = owners.Select(o => want || o == Owner.Night && !_paused ? Shortcuts.For(o, p) : null).ToArray();
         if (next.SequenceEqual(_keys) && owners.SequenceEqual(_owners)) return;
         for (int i = 0; i < _keys.Length; i++) if (_keys[i] != null) Win.UnregisterHotKey(_hwnd, i);
         // On many keyboards Ctrl+Alt with a letter types a symbol (€, @), so there the letters Deskhand comes with are left out. The user's own choice counts.
@@ -73,7 +73,8 @@ static unsafe class Input
         for (int i = 0; i < next.Length; i++)
             if (next[i] is { } c && (c.Key is >= 'A' and <= 'Z' && (c.Mods & 3) == 3 && !letters && owners[i].Spot is { } own && !p.Keys.ContainsKey(own) || !Win.RegisterHotKey(_hwnd, i, 0x4000u | c.Mods, c.Key))) taken.Add(owners[i]);
         _keys = next; _owners = owners;
-        if (want && !taken.SetEquals(Taken)) { Taken = taken; TakenChanged?.Invoke(); }
+        if (!want) taken.UnionWith(Taken.Where(o => o != Owner.Night));
+        if (!_paused && !taken.SetEquals(Taken)) { Taken = taken; TakenChanged?.Invoke(); }
     }
 
     static bool StartSwipe()

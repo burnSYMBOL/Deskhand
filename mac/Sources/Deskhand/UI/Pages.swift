@@ -19,6 +19,9 @@ struct RootView: View {
                     case .internet: InternetPage()
                     case .menubar: MenuBarPage()
                     case .bright: BrightPage()
+                    case .night: NightPage()
+                    case .sound: SoundPage()
+                    case .spy: SpyPage()
                     case .awake: AwakePage()
                     case .battery: BatteryPage()
                     case .uninstall: UninstallPage()
@@ -38,7 +41,7 @@ struct Sidebar: View {
     @ObservedObject var nav = Nav.shared
     @ObservedObject var store = Store.shared
     var body: some View {
-        VStack(alignment: .leading, spacing: 2) {
+        ScrollView(showsIndicators: false) { VStack(alignment: .leading, spacing: 1) {
             ForEach(Page.allCases.filter { $0 != .battery || Shots.on || Self.battery }) { p in
                 if p == .windows || p == .menubar || p == .general { Color.clear.frame(height: 10) }
                 Button { nav.page = p } label: {
@@ -49,15 +52,14 @@ struct Sidebar: View {
                         if let k = p.key, !store.p[keyPath: k] { Text("Off").font(.system(size: 11)).foregroundStyle(nav.page == p ? .white.opacity(0.8) : .secondary) }
                     }
                     .foregroundStyle(nav.page == p ? .white : .primary)
-                    .padding(.horizontal, 10).frame(height: 32)
+                    .padding(.horizontal, 10).frame(height: 31)
                     .background(nav.page == p ? Color.brandDeep : .clear, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
             }
-            Spacer()
         }
-        .padding(.horizontal, 10).padding(.top, 52)
+        .padding(.horizontal, 10).padding(.bottom, 12) }.padding(.top, 50)
         .frame(maxHeight: .infinity).background(.regularMaterial)
     }
 }
@@ -421,7 +423,7 @@ struct GeneralPage: View {
             Card {
                 Switch("Open when I log in", nil, Binding(get: { live.login }, set: { live.setLogin($0) }))
                 Rule()
-                Switch("Show in the menu bar", store.p.menuIcon ? nil : "Open Deskhand again from Applications to see this window", $store.p.menuIcon)
+                Row(title: "Button in the menu bar", note: "Deskhand's icon, the calendar, the battery or all three") { Button("Choose…") { Nav.shared.page = .menubar } }
             }
             UpdateCard()
             Card { Row(title: "Accent color", note: "Also the button you point at in the text bar") { AccentPicker() } }

@@ -28,6 +28,12 @@ struct MenuBarPage: View {
     @ObservedObject var store = Store.shared
     var body: some View {
         FeaturePage(page: .menubar) {
+            SectionTitle("Deskhand's button shows")
+            HStack(spacing: 12) {
+                face("Deskhand", $store.p.menuIcon, .init(hand: true)); face("Calendar", $store.p.calendarOn, MenuButton.faces(only(\.calendarOn), nil, low: false))
+                if Shots.on || Charge.hasBattery { face("Battery", $store.p.batteryIcon, .init(hand: false, battery: BatteryWatch.shared.info?.percent ?? 80)) }
+            }
+            if !store.p.menuIcon, !store.p.calendarOn, !store.p.batteryIcon { Notice(symbol: "info.circle", text: "Without any of them there is no button. Open Deskhand again from Applications to see this window.") }
             ZStack(alignment: .bottom) { Color.scene; NotchScene(on: store.p.blackBar, round: store.p.blackRound).padding(.top, 24) }.frame(height: 150).clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
             Card {
                 Switch("Black menu bar", "The notch disappears in it", $store.p.blackBar)
@@ -38,17 +44,26 @@ struct MenuBarPage: View {
             }
             HStack(alignment: .top, spacing: 16) {
                 Card {
-                    Switch("Calendar in Deskhand's menu", store.p.menuIcon ? "Click Deskhand's icon in the menu bar" : "Deskhand's icon is hidden, see General", $store.p.menuCalendar).disabled(!store.p.menuIcon)
+                    Switch("Calendar in the menu", "Click Deskhand's button to see the month", $store.p.menuCalendar)
                     Rule()
-                    Switch("Separate calendar icon", "A second icon with the day on it", $store.p.calendarOn)
-                    Rule()
-                    Row(title: "Show") { Picker("Show", selection: $store.p.calendarText) { Text("The day").tag(false); Text("The date").tag(true) }.labelsHidden().fixedSize() }.disabled(!store.p.calendarOn)
+                    Row(title: "On the button", note: store.p.calendarOn ? nil : "With the calendar on the button") { Picker("On the button", selection: $store.p.calendarText) { Text("The day").tag(false); Text("The date").tag(true) }.labelsHidden().fixedSize() }.disabled(!store.p.calendarOn)
                     Rule()
                     Switch("Week numbers", nil, $store.p.calendarWeeks)
                 }
                 CalendarView().background(Color.card, in: RoundedRectangle(cornerRadius: 12, style: .continuous)).overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Color.line))
             }
         }
+        .onAppear { BatteryWatch.shared.start() }.onDisappear { BatteryWatch.shared.stop() }
+    }
+    private func only(_ k: WritableKeyPath<Prefs, Bool>) -> Prefs { var p = Prefs(); p.menuIcon = false; p.batteryIcon = false; p.calendarText = store.p.calendarText; p[keyPath: k] = true; return p }
+    /// One of the pictures the button can have. Any of them, or all together.
+    private func face(_ name: String, _ on: Binding<Bool>, _ f: MenuButton.Faces) -> some View {
+        Button { on.wrappedValue.toggle() } label: {
+            VStack(spacing: 9) {
+                Image(nsImage: MenuButton.picture(f)).foregroundStyle(.white).frame(maxWidth: .infinity).frame(height: 44).background(Color.ink, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                HStack(spacing: 6) { Image(systemName: on.wrappedValue ? "checkmark.circle.fill" : "circle").foregroundStyle(on.wrappedValue ? Color.brand : .secondary); Text(name) }.font(.system(size: 13, weight: .medium))
+            }.padding(10).background(Color.card, in: RoundedRectangle(cornerRadius: 12, style: .continuous)).overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(on.wrappedValue ? Color.brand : Color.line, lineWidth: on.wrappedValue ? 2 : 1)).contentShape(Rectangle())
+        }.buttonStyle(.plain).accessibilityLabel(name).accessibilityAddTraits(on.wrappedValue ? .isSelected : [])
     }
 }
 
@@ -166,14 +181,15 @@ struct BatteryPage: View {
                         Text("\(store.p.limit)%").font(.system(size: 13, weight: .medium)).monospacedDigit().frame(width: 44, alignment: .trailing)
                     }
                     if way == .helper, !helper {
-                        Notice(symbol: "lock", text: "Below 80 percent Deskhand needs a small helper with administrator rights.", tint: .brand, button: "Set up…") { trouble = Charge.setUp(); helper = Charge.hasHelper; side.send(.limitAgain) }.padding(.horizontal, 12).padding(.bottom, 12)
+                        Notice(symbol: "lock", text: "Below 80 percent Deskhand needs its small helper with administrator rights.", tint: .brand, button: "Set up…") { trouble = Charge.setUp(); helper = Charge.hasHelper; side.send(.limitAgain) }.padding(.horizontal, 12).padding(.bottom, 12)
                     } else if way == .none { Notice(symbol: "info.circle", text: "This Mac only allows limits from 80 percent.", button: "Use 80%") { store.p.limit = 80 }.padding(.horizontal, 12).padding(.bottom, 12) }
                     if helper {
-                        Rule(); Row(title: "Helper for limits below 80%", note: way == .helper ? "In use" : "Set up, but not needed now") { Button("Remove…") { if store.p.limit < 80 { store.p.limit = 80 }; trouble = Charge.remove(); helper = Charge.hasHelper } }
+                        Rule(); Row(title: "Helper", note: "For Low Power Mode and limits below 80%") { Button("Remove…") { if store.p.limit < 80 { store.p.limit = 80 }; store.p.lowOn = false; trouble = Charge.remove(); helper = Charge.hasHelper } }
                     }
                 }
+                LowPowerCard()
                 BatteryUseCard()
-                Card { Switch("Battery in the menu bar", "With the percentage. Click it for the time left and the limit", $store.p.batteryIcon) }
+                DevicesCard()
                 HStack(spacing: 12) {
                     fact("Health", i.health > 0 ? "\(i.health)%" : "–"); fact("Charge cycles", "\(i.cycles)"); fact("Temperature", i.heat > 0 ? String(format: "%.0f °C", i.heat) : "–"); fact(i.watts < 0 ? "Using" : "Charging with", String(format: "%.1f W", abs(i.watts)))
                 }

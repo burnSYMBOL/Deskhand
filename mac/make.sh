@@ -35,6 +35,7 @@ cat > "$APP/Contents/Info.plist" <<P
 <key>LSApplicationCategoryType</key><string>public.app-category.utilities</string>
 <key>LSUIElement</key><true/>
 <key>NSHighResolutionCapable</key><true/>
+<key>NSAudioCaptureUsageDescription</key><string>Deskhand plays an app's sound at the volume you chose for it. Nothing is recorded.</string>
 </dict></plist>
 P
 plutil -lint "$APP/Contents/Info.plist" >/dev/null
@@ -48,7 +49,9 @@ if [ -z "${SIGN:-}" ] && [ -f "$K/deskhand.keychain-db" ]; then
   SIGN=$(cat "$K/id"); KEY=(--keychain "$K/deskhand.keychain-db")
 fi
 codesign --force --options runtime --timestamp=none ${KEY[@]+"${KEY[@]}"} --sign "${SIGN:--}" --identifier com.deskhand.power "$APP/Contents/Helpers/deskhand-power"
-codesign --force --options runtime --timestamp=none ${KEY[@]+"${KEY[@]}"} --sign "${SIGN:--}" "$APP"
+# Passing on another app's sound counts as sound input for the hardened runtime.
+echo '<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict><key>com.apple.security.device.audio-input</key><true/></dict></plist>' > "$W/e.plist"
+codesign --force --options runtime --timestamp=none --entitlements "$W/e.plist" ${KEY[@]+"${KEY[@]}"} --sign "${SIGN:--}" "$APP"
 codesign --verify --strict "$APP"
 # An Apple Development certificate carries the owner's Apple ID email: never let that out.
 if codesign -dvvv "$APP" 2>&1 | grep -q '@' || LC_ALL=C grep -aqE 'Apple Development|@(gmail|icloud|me|outlook)\.com' "$APP/Contents/MacOS/Deskhand"; then echo "STOPPED: an email address is in the signature"; rm -rf "$APP"; exit 1; fi

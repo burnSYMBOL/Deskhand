@@ -16,19 +16,19 @@ extension Color {
 }
 
 enum Page: String, CaseIterable, Identifiable {
-    case overview, windows, mouse, text, mission, quit, internet, menubar, bright, awake, battery, uninstall, startup, general
+    case overview, windows, mouse, text, mission, quit, internet, menubar, bright, night, sound, awake, battery, spy, uninstall, startup, general
     var id: String { rawValue }
     static let features: [Page] = [.windows, .mouse, .text, .mission, .quit, .internet]
     var title: String {
         switch self {
         case .overview: "Overview"; case .windows: "Windows"; case .mouse: "Mouse"; case .text: "Text bar"
-        case .mission: "Mission Control"; case .quit: "Quit on close"; case .internet: "Internet"; case .menubar: "Menu bar"; case .bright: "Extra bright"; case .awake: "Keep awake"; case .battery: "Battery"; case .uninstall: "Uninstall"; case .startup: "Startup"; case .general: "General"
+        case .mission: "Mission Control"; case .quit: "Quit on close"; case .internet: "Internet"; case .menubar: "Menu bar"; case .bright: "Extra bright"; case .night: "Night light"; case .sound: "Sound"; case .spy: "Camera & mic"; case .awake: "Keep awake"; case .battery: "Battery"; case .uninstall: "Uninstall"; case .startup: "Startup"; case .general: "General"
         }
     }
     var symbol: String {
         switch self {
         case .overview: "square.grid.2x2"; case .windows: "rectangle.split.2x1"; case .mouse: "computermouse"; case .text: "text.cursor"
-        case .mission: "macwindow.on.rectangle"; case .quit: "power"; case .internet: "network"; case .menubar: "menubar.rectangle"; case .bright: "sun.max"; case .awake: "cup.and.saucer"; case .battery: "battery.75percent"; case .uninstall: "trash"; case .startup: "bolt"; case .general: "gearshape"
+        case .mission: "macwindow.on.rectangle"; case .quit: "power"; case .internet: "network"; case .menubar: "menubar.rectangle"; case .bright: "sun.max"; case .night: "moon"; case .sound: "speaker.wave.2"; case .spy: "video"; case .awake: "cup.and.saucer"; case .battery: "battery.75percent"; case .uninstall: "trash"; case .startup: "bolt"; case .general: "gearshape"
         }
     }
     var blurb: String {
@@ -40,8 +40,11 @@ enum Page: String, CaseIterable, Identifiable {
         case .mission: "Every window in Mission Control gets a close button."
         case .quit: "Closing an app's last window quits the app."
         case .internet: "See what's online. Cut an app off, or let it back on."
-        case .menubar: "A black bar that hides the notch, and a calendar."
+        case .menubar: "What Deskhand's button shows, a calendar, and a black bar that hides the notch."
         case .bright: "Uses the light your screen keeps back for HDR video, for everything."
+        case .night: "A warm color over the whole screen, as strong and as red as you like."
+        case .sound: "A volume for each app, and outputs that remember theirs."
+        case .spy: "See which app uses your camera or microphone."
         case .awake: "Stops the Mac from falling asleep, for as long as you like."
         case .battery: "Stop charging before 100% so the battery lasts longer."
         case .uninstall: "Remove an app together with the files it left elsewhere."
@@ -51,7 +54,7 @@ enum Page: String, CaseIterable, Identifiable {
     }
     var key: WritableKeyPath<Prefs, Bool>? {
         switch self {
-        case .windows: \.snapOn; case .mouse: \.mouseOn; case .text: \.barOn; case .mission: \.mcOn; case .quit: \.quitOn; case .internet: \.netOn; case .battery: \.limitOn; case .bright: \.brightOn
+        case .windows: \.snapOn; case .mouse: \.mouseOn; case .text: \.barOn; case .mission: \.mcOn; case .quit: \.quitOn; case .internet: \.netOn; case .battery: \.limitOn; case .bright: \.brightOn; case .night: \.nightOn
         default: nil
         }
     }
@@ -122,7 +125,7 @@ struct Notices: View {
     @ObservedObject var store = Store.shared
     var body: some View {
         VStack(spacing: 8) {
-            if !live.trusted, ![.internet, .menubar, .bright, .awake, .battery].contains(page) {
+            if !live.trusted, ![.internet, .menubar, .bright, .night, .sound, .spy, .awake, .battery].contains(page) {
                 Notice(symbol: "hand.raised", text: "Deskhand needs Accessibility permission before it can touch other apps' windows.", button: "Allow…") { Trust.ask() }
             }
             ForEach(live.rivals.filter { (page == .overview || $0.does == page.rawValue) && ($0.does != "menubar" || store.p.blackBar) && ($0.does != "battery" || store.p.limitOn) && ($0.does != "bright" || store.p.brightOn) }) { r in

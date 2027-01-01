@@ -61,17 +61,21 @@ enum Charge {
 
     // MARK: The helper, set up from the window because macOS asks for the password there
 
-    static func setUp() -> String? {
+    static func setUp() -> String? { switch job() { case .failure(let e): e.text; case .success(let c): Admin.run(c, why: why) } }
+    /// The same from any thread. macOS shows its password window either way.
+    static func setUpQuietly() -> String? { switch job() { case .failure(let e): e.text; case .success(let c): Admin.runQuietly(c, why: why) } }
+    private struct Missing: Error { let text: String }
+    private static let why = "Deskhand wants to set up its helper for the battery: Low Power Mode, and charge limits below 80 percent."
+    private static func job() -> Result<[String], Missing> {
         let src = Bundle.main.bundlePath + "/Contents/Helpers/deskhand-power"
         let job: [String: Any] = ["Label": "com.deskhand.power", "Program": helper, "ProgramArguments": [helper], "RunAtLoad": true, "MachServices": ["com.deskhand.power": true], "ProcessType": "Interactive", "AssociatedBundleIdentifiers": ["com.deskhand.Deskhand"]]
         let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("com.deskhand.power.plist").path
-        guard FileManager.default.fileExists(atPath: src), (job as NSDictionary).write(toFile: tmp, atomically: true) else { return "The helper is missing from this copy of Deskhand." }
-        return Admin.run(["/bin/launchctl bootout system/com.deskhand.power 2>/dev/null", "/bin/mkdir -p /Library/PrivilegedHelperTools",
-                          "/usr/bin/install -o root -g wheel -m 755 \(Admin.quote(src)) \(helper) && /usr/bin/install -o root -g wheel -m 644 \(Admin.quote(tmp)) \(plist) && /bin/launchctl enable system/com.deskhand.power && /bin/launchctl bootstrap system \(plist)"],
-                         why: "Deskhand wants to set up the helper that stops charging below 80 percent.")
+        guard FileManager.default.fileExists(atPath: src), (job as NSDictionary).write(toFile: tmp, atomically: true) else { return .failure(Missing(text: "The helper is missing from this copy of Deskhand.")) }
+        return .success(["/bin/launchctl bootout system/com.deskhand.power 2>/dev/null", "/bin/mkdir -p /Library/PrivilegedHelperTools",
+                          "/usr/bin/install -o root -g wheel -m 755 \(Admin.quote(src)) \(helper) && /usr/bin/install -o root -g wheel -m 644 \(Admin.quote(tmp)) \(plist) && /bin/launchctl enable system/com.deskhand.power && /bin/launchctl bootstrap system \(plist)"])
     }
     static func remove() -> String? {
-        Admin.run(["/bin/launchctl bootout system/com.deskhand.power 2>/dev/null", "/bin/rm -f \(helper) \(plist) \(Admin.quote("/Library/Application Support/Deskhand/charge-limit"))"], why: "Deskhand wants to remove the helper that limits charging.")
+        Admin.run(["/bin/launchctl bootout system/com.deskhand.power 2>/dev/null", "/bin/rm -f \(helper) \(plist) \(Admin.quote("/Library/Application Support/Deskhand/charge-limit"))"], why: "Deskhand wants to remove its helper for the battery.")
     }
 
     /// What the battery says about itself.
@@ -99,6 +103,10 @@ enum Admin {
     static func script(_ commands: [String], why: String) -> String {
         func text(_ s: String) -> String { "\"" + s.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"") + "\"" }
         return "do shell script \(text(commands.joined(separator: "; "))) with prompt \(text(why)) with administrator privileges"
+    }
+    static func runQuietly(_ commands: [String], why: String) -> String? {
+        let t = Process(), e = Pipe(); t.executableURL = URL(fileURLWithPath: "/usr/bin/osascript"); t.arguments = ["-e", script(commands, why: why)]; t.standardOutput = FileHandle.nullDevice; t.standardError = e
+        do { try t.run(); let d = e.fileHandleForReading.readDataToEndOfFile(); t.waitUntilExit(); return t.terminationStatus == 0 ? nil : String(decoding: d, as: UTF8.self).contains("-128") ? refused : "macOS didn't allow that." } catch { return "macOS didn't allow that." }
     }
     /// Nil when it worked. Call it on the main thread.
     static func run(_ commands: [String], why: String) -> String? {

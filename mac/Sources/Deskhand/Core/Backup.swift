@@ -30,7 +30,7 @@ struct Backup: Codable {
     /// Someone may have edited the file, so nothing in it may leave Deskhand unusable.
     static func tidy(_ p: Prefs) -> Prefs {
         var p = p
-        p.gap = min(max(p.gap, 0), 24); p.pointerSpeed = min(max(p.pointerSpeed, 0.25), 4); p.limit = min(max(p.limit, 20), 100); p.brightLevel = min(max(p.brightLevel, Bright.least), Bright.most); p.awakeMinutes = min(max(p.awakeMinutes, 0), 1440); p.passes = []; p.askKnown = []; p.welcomed = true; p.importsOffered = true
+        p.gap = min(max(p.gap, 0), 24); p.pointerSpeed = min(max(p.pointerSpeed, 0.25), 4); p.limit = min(max(p.limit, 20), 100); p.lowAt = min(max(p.lowAt, 5), 95); p.nightStrong = min(max(p.nightStrong, 0.05), 1); p.nightColor = min(max(p.nightColor, 0), 1); p.nightFrom = min(max(p.nightFrom, 0), 1439); p.nightTo = min(max(p.nightTo, 0), 1439); p.volumes = p.volumes.map { AppVolume(app: $0.app, level: min(max($0.level, 0), 1)) }; p.brightLevel = min(max(p.brightLevel, Bright.least), Bright.most); p.awakeMinutes = min(max(p.awakeMinutes, 0), 1440); p.passes = []; p.askKnown = []; p.welcomed = true; p.importsOffered = true
         if !HotKeys.goodLead(p.lead) { p.lead = HotKeys.firstLead }
         if RGB(p.accent) == nil { p.accent = Accent.first }
         p.layouts = p.layouts.filter { l in l.places.allSatisfy { p in [p.part.minX, p.part.minY, p.part.width, p.part.height].allSatisfy { $0.isFinite && abs($0) < 50 } } }

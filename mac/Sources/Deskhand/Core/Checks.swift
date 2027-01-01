@@ -1,4 +1,5 @@
 import AppKit
+import CoreAudio
 import CPriv
 /// Fast checks of everything that can be checked without touching the screen.
 enum Checks {
@@ -24,6 +25,42 @@ enum Checks {
         let n = Journal.read("sshd.90,,0,0,\ntcp4 *:22<->*:*,Listen,,,\ntcp4 10.0.0.2:22<->9.9.9.9:5000,Established,1,1,\nFoo.7,,1,1,\ntcp4 10.0.0.2:5100<->1.2.3.4:443,Established,1,1,\ntcp6 fd00::2.5101<->2001:db8::1.443,Established,1,1,\ntcp4 127.0.0.1:1<->127.0.0.1:2,Established,1,1,")
         ok(n.count == 3 && n[0].incoming && !n[1].incoming && n[1].pid == 7 && n[2].row.address == "2001:db8::1", "tells what came in from what went out")
         var p = Prefs(); p.askKnown = ["/x"]; ok(!Prefs().askOn && !Prefs().logOn, "both are off at first")
+    }
+    /// One button, low power, other batteries, night light, sound, camera, data.
+    static func comfort() {
+        // One button
+        var p = Prefs(); let b80 = Charge.Info(percent: 80), all = MenuButton.faces(p, b80, low: false); ok(all.hand && all.battery == 80 && all.day == nil && !all.none, "the button shows Deskhand and the battery")
+        p.calendarOn = true; let three = MenuButton.faces(p, b80, low: false); ok(three.day == Calendar.current.component(.day, from: Date()) && MenuButton.picture(three).size.width > MenuButton.picture(all).size.width && MenuButton.picture(all).isTemplate, "or all three, as one picture")
+        ok(!MenuButton.picture(MenuButton.faces(p, Charge.Info(percent: 7), low: true), dark: true).isTemplate && MenuButton.picture(MenuButton.faces(p, Charge.Info(percent: 7), low: true)).size.width <= MenuButton.picture(three).size.width, "a low battery stays red")
+        p.menuIcon = false; p.batteryIcon = false; ok(MenuButton.faces(p, b80, low: false).day != nil && MenuButton.picture(MenuButton.faces(p, b80, low: false)).size.width < 24, "or only the day"); p.calendarText = true; ok(MenuButton.faces(p, nil, low: false).date != nil, "or the date"); p.calendarOn = false; ok(MenuButton.faces(p, b80, low: false).none, "or nothing"); ok(three.words.contains("80 percent") && three.words.hasPrefix("Deskhand, Day"), "VoiceOver hears all of it: \(three.words)")
+        // Low Power Mode by itself
+        typealias L = LowPower.State; func low(_ s: L, _ n: Int, plug: Bool = false, on: Bool = false, want: Bool = true) -> (L, LowPower.Step) { LowPower.next(s, wanted: want, at: 30, percent: n, plugged: plug, low: on) }
+        ok(low(L(), 31).1 == .none && low(L(), 30) == (L(mine: true, told: true), .on), "Low Power Mode comes at the percentage"); ok(low(L(mine: true, told: true), 20, on: true).1 == .none && low(L(mine: true, told: true), 21, plug: true) == (L(), .off), "and goes with the charger")
+        ok(low(L(told: true), 20) == (L(told: true), .none), "someone who turns it off is left in peace until the next charge"); ok(low(L(), 20, on: true) == (L(told: true), .none) && low(L(told: true), 50, plug: true, on: true) == (L(), .none), "one that was on already stays on"); ok(low(L(), 10, want: false).1 == .none && low(L(mine: true, told: true), 10, on: true, want: false).1 == .off, "switched off, it lets go")
+        // Bluetooth
+        let bj = #"{"SPBluetoothDataType":[{"device_connected":[{"Sam’s AirPods Pro":{"device_batteryLevelLeft":"82%","device_batteryLevelRight":"79 %","device_batteryLevelCase":"40%","device_minorType":"Headphones"}},{"Speaker":{"device_minorType":"Speaker"}},{"MX Keys":{"device_batteryLevelMain":"65%","device_minorType":"Keyboard"}}],"device_not_connected":[{"Old":{"device_batteryLevelMain":"5%"}}]}]}"#, bl = Bluetooth.merge(Bluetooth.parse(Data(bj.utf8)), [.init(name: "MX Keys", parts: [.init(name: "", percent: 64)]), .init(name: "Magic Mouse", parts: [.init(name: "", percent: 12)])])
+        ok(bl.map(\.name) == ["Magic Mouse", "MX Keys", "Sam’s AirPods Pro"] && bl[2].text == "Left 82%, Right 79%, Case 40%" && bl[2].least == 79 && bl[2].symbol == "airpodspro" && bl[1].text == "65%" && bl[1].symbol == "keyboard" && bl[0].symbol == "computermouse", "batteries of connected devices, each once: \(bl.map(\.text))"); ok(Bluetooth.parse(Data("x".utf8)).isEmpty, "a broken answer is none")
+        ok(Bluetooth.read().allSatisfy { !$0.parts.isEmpty && $0.parts.allSatisfy { (0...100).contains($0.percent) } }, "reads what is connected here")
+        ok(["airpodspro", "airpods", "airpodsmax", "keyboard", "computermouse", "headphones", "hifispeaker", "gamecontroller", "iphone", "rectangle.and.hand.point.up.left", "dot.radiowaves.left.and.right", "leaf", "video", "mic", "moon"].allSatisfy { NSImage(systemSymbolName: $0, accessibilityDescription: nil) != nil }, "every symbol exists")
+        // An app that uses a lot
+        let now = Date(), a = AppRef(name: "A", path: "/A.app", bundleID: "a"), c = AppRef(name: "B", path: "/B.app", bundleID: "b")
+        func part(_ ago: Double, _ percent: Double, _ x: AppRef, _ s: Double = 600) -> [Drain] { let t = now.timeIntervalSince1970 - ago; return [Drain(at: t, joules: percent, full: 100, seconds: s), Drain(at: t, app: x.id, name: x.name, path: x.path, joules: percent, full: 100, seconds: s)] }
+        let calm = (0..<18).flatMap { part(90_000 - Double($0) * 600, 1, a) }, hot = part(700, 6, a) + part(60, 6, a)
+        if let f = Hog.find(calm + hot, now: now) { ok(f.app.id == "a" && abs(f.now - 36) < 0.5 && abs((f.usual ?? 0) - 6) < 0.5, "six times what is usual is news: \(f)"); ok(Hog.note(f).text == "About 36% an hour. Usually it is 6%", "said in plain words: \(Hog.note(f).text)") } else { ok(false, "a hog is found") }
+        ok(Hog.find(calm + part(700, 1.5, a) + part(60, 1.5, a), now: now) == nil, "a little more isn't"); ok(Hog.find((0..<18).flatMap { part(90_000 - Double($0) * 600, 5, a) } + hot, now: now) == nil, "nor an app that always uses that much"); ok(Hog.find(calm + part(60, 2, a, 120), now: now) == nil, "nor two minutes"); ok(Hog.find(calm + part(700, 6, c) + part(60, 6, c), now: now)?.usual == nil && Hog.find(calm + part(700, 6, c) + part(60, 6, c), now: now)?.app.id == "b", "a new app only when it is a lot")
+        // Night light
+        ok(Night.tint(strong: 0, color: 0.7) == Night.none && Night.tint(strong: 1, color: 0)[1] > 0.8 && Night.tint(strong: 1, color: 1)[1] < 0.2 && Night.tint(strong: 0.5, color: 0.5)[2] == 0.55 && (0...10).allSatisfy { Night.tint(strong: 1, color: Double($0) / 10)[0] == 1 }, "night light: from yellow to red, as strong as wanted")
+        ok(Night.due(23 * 60, from: 21 * 60, to: 7 * 60) && Night.due(60, from: 21 * 60, to: 7 * 60) && !Night.due(7 * 60, from: 21 * 60, to: 7 * 60) && !Night.due(12 * 60, from: 21 * 60, to: 7 * 60) && Night.due(600, from: 540, to: 660) && !Night.due(660, from: 540, to: 660) && Night.due(3, from: 5, to: 5), "its hours go over midnight")
+        var cal = Calendar(identifier: .gregorian); cal.timeZone = TimeZone(identifier: "America/New_York")!; let noon = cal.date(from: DateComponents(year: 2027, month: 1, day: 1, hour: 12))!; ok(Night.next(noon, from: 1260, to: 420, cal) == cal.date(from: DateComponents(year: 2027, month: 1, day: 1, hour: 21)) && Night.next(noon, from: 1, to: 1, cal) == nil, "one look at the clock, when it changes")
+        // Sound
+        ok(Volumes.gain(1) == 1 && Volumes.gain(0) == 0 && Volumes.gain(0.5) == 0.25 && Volumes.gain(7) == 1, "volumes follow the ear"); var v = Prefs(); v.volumes = [AppVolume(app: a, level: 9)]; ok(Backup.tidy(v).volumes[0].level == 1 && Volumes.level("a", v) == 9 && Volumes.level("x", v) == 1, "apps without one play as usual")
+        ok(Audio.outputs().allSatisfy { !Audio.text($0, kAudioDevicePropertyDeviceUID).isEmpty } && Audio.processes().count > 0, "outputs: \(Audio.outputs().map { Audio.text($0, kAudioObjectPropertyName) })")
+        // Camera and microphone
+        ok(Spy.camera("x Active activity attributions changed to [\"mic:com.a\", \"cam:com.apple.PhotoBooth\"]\nx Active activity attributions changed to [\"scr:com.b\"]") == "com.apple.PhotoBooth" && Spy.camera("nothing") == nil && Spy.camera("[\"cam:\"]") == nil, "reads which app has the camera"); ok(Spy.note(.camera, nil).title == "The camera was switched on" && Spy.note(.mic, a).title == "A is using the microphone", "and says so")
+        // Data
+        var d: DataUse.Days = [:]; let t0 = DataUse.day(now), y = DataUse.day(now.addingTimeInterval(-3 * 86400)); DataUse.add(&d, t0, a, 1000, 10); DataUse.add(&d, t0, a, 500, 0); DataUse.add(&d, y, c, 9000, 1)
+        ok(DataUse.rows(d, last: 1).map(\.down) == [1500] && DataUse.rows(d, last: 7).map(\.id) == ["b", "a"] && DataUse.rows(d, last: 7)[1].up == 10, "data by app and day"); ok(DataUse.text(2_500_000) == "2.5 MB" && DataUse.text(12) == "12 bytes", "in plain sizes: \(DataUse.text(2_500_000))")
+        let q = Prefs(); ok(!q.hogOn && !q.lowOn && !q.nightOn && !q.soundOn && !q.spyOn && !q.dataOn && q.volumes.isEmpty, "all of it is off at first"); ok(HotKeys.owners(q).contains(HotKeys.night) && HotKeys.name(HotKeys.night, q) == "Night light", "the night light can have a shortcut")
     }
     static func tools() {
         // Battery
@@ -109,7 +146,7 @@ enum Checks {
             ok(Bright.able(builtIn: true, name: "Built-in Retina Display", range: 16) && !Bright.able(builtIn: true, name: "Built-in Retina Display", range: 2) && Bright.able(builtIn: false, name: "Pro Display XDR", range: 3.2) && !Bright.able(builtIn: false, name: "LG HDR 4K", range: 5), "only for XDR screens")
             ok(Bright.lift(1.6, range: 1) == 1 && Bright.lift(1.6, range: 3.2) == 1.6 && abs(Bright.lift(1.6, range: 2) - 1.37) < 0.01 && Bright.lift(9, range: 16) == 1.6 && Bright.lift(1.2, range: 16) == 1.2, "never brighter than the screen can show")
             let line = (0..<256).map { Float($0) / 255 }, t = [line, line, line], up = t.map { $0.map { $0 * 1.5 } }, cutOff = up.map { $0.map { min($0, 1) } }
-            ok(Bright.same(up, t, 1.5) && Bright.same(cutOff, t, 1.5) && !Bright.same(t, t, 1.5) && Bright.same(t, t, 1), "knows its own color table")
+            let k15 = [1.5, 1.5, 1.5]; ok(Bright.same(up, t, k15) && Bright.same(cutOff, t, k15) && !Bright.same(t, t, k15) && Bright.same(t, t, Night.none), "knows its own color table")
             var b = Prefs(); ok(!b.brightOn, "off unless wanted"); b.brightLevel = 50; ok(Backup.tidy(b).brightLevel == 1.6, "a file can't ask for more")
             b.keys[HotKeys.bright] = Combo(code: 11, mods: 0x1800); ok(HotKeys.combo(HotKeys.bright, b) != nil && HotKeys.combo(HotKeys.bright, Prefs()) == nil && HotKeys.name(HotKeys.bright, b) == "Extra bright" && !HotKeys.isSpot(HotKeys.bright), "it can have a shortcut of its own")
         }
@@ -129,7 +166,7 @@ enum Checks {
         ok(gh("v2.0.0", gu, gs)?.version == "2.0.0" && gh("v2.0.0", "https://example.com/a.dmg", gs) == nil && gh("v2.0.0", gu, "") == nil && gh("latest", gu, gs) == nil && Release.read(Data("{}".utf8)) == nil, "only takes Deskhand's own files, with a fingerprint")
         // Calendar
         do {
-            let p = Prefs(), m = NSMenu(); ok(p.menuCalendar && !p.calendarOn, "the calendar is in Deskhand's menu, without an icon of its own"); AppDelegate.shared.menuNeedsUpdate(m)
+            let p = Prefs(), m = NSMenu(); ok(p.menuCalendar && !p.calendarOn, "the calendar is in Deskhand's menu, and not on the button"); AppDelegate.shared.menuNeedsUpdate(m)
             let v = m.items.first { $0.view != nil }, w = m.items.first { $0.title == "Move window" }?.submenu; ok(v?.view.map { $0.frame.width > 240 && $0.frame.height > 250 } == true, "the month is in the menu"); ok(w?.items.first?.title == Spot.left.label && w?.items.contains { $0.title == "More places" } == true && !m.items.contains { $0.title == Spot.left.label }, "the places for windows are all in one submenu")
         }
         var c = Calendar(identifier: .gregorian); c.timeZone = TimeZone(identifier: "America/New_York")!; c.firstWeekday = 1; let mar = c.date(from: DateComponents(year: 2026, month: 3, day: 15))!
@@ -305,7 +342,7 @@ enum Checks {
         ok(Seam.any(in: pair, gap: 6) && !Seam.any(in: [win(1, 6, 39, 855, 1012), win(2, 1000, 39, 700, 1012)], gap: 6) && !Seam.any(in: [win(1, 6, 39, 855, 1012)], gap: 6) && !Seam.any(in: [], gap: 6), "knows whether windows are side by side")
         ok(!Seam.any(in: [win(9, 0, 30, 1728, 1030)] + pair, gap: 6) && Seam.any(in: [win(9, 700, 30, 400, 500)] + pair, gap: 6), "a line under another window only counts where it can be seen"); ok(Seam.any(in: [win(2, 867, 39, 855, 503), win(3, 867, 548, 855, 503)], gap: 6), "one above the other counts too")
 
-        tools(); newcomers()
+        tools(); newcomers(); comfort()
         let old = Store.read(Data(#"{"gap":12,"netOn":false}"#.utf8))
         ok(old?.gap == 12 && old?.netOn == false && old?.barOn == true, "old settings keep working")
         print(failed == 0 ? "All \(count) checks passed" : "\(failed) of \(count) failed"); exit(failed == 0 ? 0 : 1)

@@ -55,6 +55,8 @@ struct BatteryUseCard: View {
             }
             Rule()
             Switch("Keep track of battery use", "Off by default. Kept only on this Mac, for 30 days", $store.p.batteryUse)
+            Rule()
+            Switch("Tell me when an app uses a lot", "A note when one suddenly takes far more than it usually does", $store.p.hogOn).disabled(!store.p.batteryUse)
         }
         .onAppear { load(); if span == 0 { live.start() } }.onDisappear { live.stop() }
         .onChange(of: span) { _, n in n == 0 ? live.start() : live.stop(); load() }.onChange(of: watch.info) { load() }

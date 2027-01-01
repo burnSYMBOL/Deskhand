@@ -118,7 +118,7 @@ struct Prefs: Codable, Equatable {
     var blackRound = false
     var blackNotchOnly = false
     var menuCalendar = true // the month at the top of Deskhand's own menu
-    var calendarOn = false // an icon of its own
+    var calendarOn = false // the day on Deskhand's button in the menu bar
     var calendarText = false // "Mon Dec 28" instead of the little page
     var calendarWeeks = false
     // Layouts
@@ -139,6 +139,21 @@ struct Prefs: Codable, Equatable {
     var batteryUse = false // keep track of which apps use it, on this Mac only
     var limitOn = false
     var limit = 80
+    var hogOn = false // say when an app suddenly uses much more of the battery than it usually does
+    var lowOn = false // Low Power Mode by itself at this percentage, until the charger is back
+    var lowAt = 30
+    // Night light
+    var nightOn = false
+    var nightStrong = 0.5, nightColor = 0.3 // how much of it, and from yellow (0) to red (1)
+    var nightTimed = false
+    var nightFrom = 21 * 60, nightTo = 7 * 60 // minutes after midnight
+    // Sound
+    var volumes: [AppVolume] = [] // apps that are quieter than the rest
+    var soundOn = false // every output goes back to its own volume
+    // Camera and microphone
+    var spyOn = false // say which app starts using them
+    // Data
+    var dataOn = false // count what each app downloads and uploads
     // Startup
     var startNews = true // say when something new starts by itself
     // General

@@ -16,7 +16,7 @@ public sealed partial class MainWindow : Window
 {
     internal static readonly (string Name, Func<Prefs, bool> Get, Action<Prefs, bool> Set)[] Features =
         [("Windows", p => p.SnapOn, (p, v) => p.SnapOn = v), ("Mouse", p => p.MouseOn, (p, v) => p.MouseOn = v), ("Text bar", p => p.BarOn, (p, v) => p.BarOn = v), ("Internet", p => p.NetOn, (p, v) => p.NetOn = v)];
-    static readonly (string Name, string Icon)[] Pages = [("Overview", "grid"), ("Windows", "columns"), ("Mouse", "mouse"), ("Text bar", "cursor"), ("Internet", "globe"), ("Keep awake", "cup"), ("Battery", "battery"), ("Startup", "bolt"), ("General", "gear")];
+    static readonly (string Name, string Icon)[] Pages = [("Overview", "grid"), ("Windows", "columns"), ("Mouse", "mouse"), ("Text bar", "cursor"), ("Internet", "globe"), ("Night light", "moon"), ("Sound", "speaker"), ("Camera & mic", "camera"), ("Keep awake", "cup"), ("Battery", "battery"), ("Startup", "bolt"), ("General", "gear")];
     string _page = "Overview"; double _scroll; string? _netTrouble; bool _netBusy; readonly DispatcherTimer _tick;
     NetMap? _map; LinkList? _links; TextBlock? _linkCount; SpeedChart? _speed; TextBlock? _downText, _upText; StackPanel? _netList; string _find = ""; int _reversed; bool _stale, _looking; bool _fwOff;
 
@@ -24,28 +24,29 @@ public sealed partial class MainWindow : Window
     {
         Title = "Deskhand"; Width = 1000; Height = 720; MinWidth = 860; MinHeight = 580; WindowStartupLocation = WindowStartupLocation.CenterScreen;
         try { Icon = new WindowIcon(AssetLoader.Open(new Uri("avares://Deskhand/app.ico"))); } catch { }
-        _tick = new() { Interval = TimeSpan.FromSeconds(1) }; _tick.Tick += async (_, _) => { if (!_looking && _page == "Internet" && WindowState != WindowState.Minimized && OperatingSystem.IsWindows()) { if (Prefs.Now.NetLog) { await ReadLog(); return; } _looking = true; try { await Task.Run(() => { if (Prefs.Now.NetList) Links.Look(); else Traffic.Look(); }); } catch (Exception e) { Program.Log("Connections: " + e.Message); _tick.Stop(); } finally { _looking = false; } FillNet(); } };
+        _tick = new() { Interval = TimeSpan.FromSeconds(1) }; _tick.Tick += async (_, _) => { if (!_looking && _page == "Internet" && WindowState != WindowState.Minimized && OperatingSystem.IsWindows()) { if (Prefs.Now.NetData) { if (++_dataTicks % 60 == 0) LoadData(); return; } if (Prefs.Now.NetLog) { await ReadLog(); return; } _looking = true; try { await Task.Run(() => { if (Prefs.Now.NetList) Links.Look(); else Traffic.Look(); }); } catch (Exception e) { Program.Log("Connections: " + e.Message); _tick.Stop(); } finally { _looking = false; } FillNet(); } };
         ActualThemeVariantChanged += (_, _) => Refresh();
-        Opened += (_, _) => { Refresh(); }; Closed += (_, _) => { _tick.Stop(); _watch.Stop(); }; _watch.Tick += (_, _) => { if (WindowState != WindowState.Minimized) { if (_page == "Battery") BatteryLook(); else Look(); } };
+        Opened += (_, _) => { Refresh(); GadgetLook(); }; Closed += (_, _) => { _tick.Stop(); _watch.Stop(); }; _watch.Tick += (_, _) => { if (WindowState != WindowState.Minimized) { if (_page == "Battery") BatteryLook(); else if (_page == "Sound") SoundLook(); else if (_page == "Camera & mic") SpyLook(); else Look(); } };
         Activated += (_, _) => { if (_page == "Mouse") Refresh(); }; // back from Windows' settings
         AddHandler(KeyDownEvent, KeyPressed, RoutingStrategies.Tunnel); AddHandler(KeyUpEvent, KeyLetGo, RoutingStrategies.Tunnel);
         Deactivated += (_, _) => { if (_rec != null) { StopRecording(); Refresh(); } }; Closed += (_, _) => { StopRecording(); Input.TakenChanged -= KeysMoved; }; Input.TakenChanged += KeysMoved; Updater.Changed += Updated; Closed += (_, _) => Updater.Changed -= Updated;
         Refresh();
     }
     /// <summary>News from the main program.</summary>
-    internal void Heard(Facts f) { if (f.Trouble != null) _netTrouble = f.Trouble; if (_page == "Keep awake" || _page == "Windows" && _note != f.LayoutNote) Refresh(); _note = f.LayoutNote; if (_page != "Internet" || _netBusy) return; if (f.Trouble != null) Refresh(); else FillNet(); }
-    string? _note;
-    void KeysMoved() => Dispatcher.UIThread.Post(() => { if (_page == "Windows" && _rec == null) Refresh(); });
+    internal void Heard(Facts f) { if (f.Trouble != null) _netTrouble = f.Trouble; if (_page == "Keep awake" || _page == "Windows" && _note != f.LayoutNote || _page == "Battery" && _saverNo != f.SaverTrouble) Refresh(); _saverNo = f.SaverTrouble; _note = f.LayoutNote; if (_page != "Internet" || _netBusy) return; if (f.Trouble != null) Refresh(); else FillNet(); }
+    string? _note, _saverNo;
+    void KeysMoved() => Dispatcher.UIThread.Post(() => { if (_page is "Windows" or "Night light" && _rec == null) Refresh(); });
     public void Go(string page) { if (page == "Startup") { _items = null; _startTrouble = null; } StopRecording(); _recTrouble = null; _swap = null; _gone = null; _page = page; _scroll = 0; Refresh(); }
 
     public void Refresh()
     {
         Ui.Dark = ActualThemeVariant == ThemeVariant.Dark; Background = Ui.B(Ui.Page);
-        _map = null; _links = null; _speed = null; _netList = null; _logLeft = null; _useRows = null; _batPercent = null;
+        _map = null; _links = null; _speed = null; _netList = null; _logLeft = null; _useRows = null; _batPercent = null; _soundBox = null; _spyBox = null; _dataRows = null; _gadgetRows = null;
         _tick.IsEnabled = _page == "Internet" && Prefs.Now.Welcomed && !Program.Headless; // the only page with something to follow
+        if (Installed.Offer(Prefs.Now)) { Content = InstallPage(); return; }
         if (!Prefs.Now.Welcomed) { Content = Welcome(); return; }
-        Control body = _page switch { "Windows" => WindowsPage(), "Mouse" => MousePage(), "Text bar" => TextPage(), "Internet" => NetPage(), "Keep awake" => AwakePage(), "Battery" => BatteryPage(), "Startup" => StartupPage(), "General" => GeneralPage(), _ => Overview() };
-        _watch.IsEnabled = (_page == "Startup" && _tab == 1 || _page == "Battery") && !Program.Headless;
+        Control body = _page switch { "Windows" => WindowsPage(), "Mouse" => MousePage(), "Text bar" => TextPage(), "Internet" => NetPage(), "Keep awake" => AwakePage(), "Battery" => BatteryPage(), "Night light" => NightPage(), "Sound" => SoundPage(), "Camera & mic" => SpyPage(), "Startup" => StartupPage(), "General" => GeneralPage(), _ => Overview() };
+        _watch.IsEnabled = (_page == "Startup" && _tab == 1 || _page is "Battery" or "Sound" or "Camera & mic") && !Program.Headless;
         if (_page is not ("Internet" or "Startup"))
         {
             var s = new ScrollViewer { Content = new Border { Child = body, MaxWidth = 820, Padding = new(28, 24, 28, 28) } };
@@ -61,12 +62,12 @@ public sealed partial class MainWindow : Window
         var p = new StackPanel { Spacing = 2, Margin = new(10, 20) };
         foreach (var (name, icon) in Pages)
         {
-            if (name == "Battery" && Battery.Read() == null) continue; bool on = name == _page; var fg = on ? Brushes.White : Ui.B(Ui.Text); var f = Features.FirstOrDefault(x => x.Name == name);
+            if (name == "Battery" && Battery.Read() == null && _gadgets.Count == 0) continue; bool on = name == _page; var fg = on ? Brushes.White : Ui.B(Ui.Text); var f = Features.FirstOrDefault(x => x.Name == name);
             var right = f.Get != null && !f.Get(Prefs.Now) ? Ui.T("Off", 11, c: on ? Ui.B(Colors.White, .85) : Ui.B(Ui.Soft)) : null;
             var b = Ui.Plain(Ui.Split(Ui.Row(11, Ui.Icon(icon, 16, fg, 1.8), Ui.T(name, 13, on ? FontWeight.SemiBold : FontWeight.Normal, fg)), right), name, () => Go(name));
             b.HorizontalContentAlignment = HorizontalAlignment.Stretch; b.HorizontalAlignment = HorizontalAlignment.Stretch; b.Height = 34; b.Padding = new(11, 0); b.CornerRadius = new(6); b.Background = on ? Ui.B(Ui.Deep) : Brushes.Transparent;
             if (!on) { b.PointerEntered += (_, _) => b.Background = Ui.B(Ui.Line, .8); b.PointerExited += (_, _) => b.Background = Brushes.Transparent; }
-            if (name is "Windows" or "Keep awake" or "General") b.Margin = new(0, 10, 0, 0);
+            if (name is "Windows" or "Night light" or "Startup") b.Margin = new(0, 10, 0, 0);
             p.Children.Add(b);
         }
         return new Border { Background = Ui.B(Ui.Side), BorderBrush = Ui.B(Ui.Line), BorderThickness = new(0, 0, 1, 0), Child = p };
@@ -259,9 +260,10 @@ public sealed partial class MainWindow : Window
         else if (!P.NetOn) top.Children.Add(Ui.Notice("globe", "Blocking is off. Every app can use the internet.", Ui.Warn));
         else if (P.Blocked.Count == 0) top.Children.Add(Ui.Notice("info", "Windows asks for permission the first time you block an app. Blocks stay in place even when Deskhand is closed.", Ui.Brand));
         if (!Program.Headless && OperatingSystem.IsWindows()) Task.Run(() => (!Net.FirewallOn, Net.Active() is { } have && !have.SetEquals(Net.Wanted(Prefs.Now).Select(r => r.Path)))).ContinueWith(t => Dispatcher.UIThread.Post(() => { if (t.IsCompletedSuccessfully && !_netBusy && (_fwOff, _stale) != t.Result) { (_fwOff, _stale) = t.Result; if (_page == "Internet") Refresh(); } }));
-        var views = Ui.Row(0); foreach (var (t, asList, asLog) in new[] { ("Map", false, false), ("Connections", true, false), ("Log", false, true) })
-        { bool at = P.NetList == asList && P.NetLog == asLog; var v = Ui.Plain(Ui.T(t, 12.5, at ? FontWeight.SemiBold : FontWeight.Normal, at ? Brushes.White : Ui.B(Ui.Text)), "Show " + t.ToLower(), () => Set(p => (p.NetList, p.NetLog) = (asList, asLog), true)); v.Height = 30; v.Padding = new(16, 0); v.CornerRadius = new(6); v.Background = at ? Ui.B(Ui.Deep) : Brushes.Transparent; views.Children.Add(v); }
+        var views = Ui.Row(0); foreach (var (t, asList, asLog, asData) in new[] { ("Map", false, false, false), ("Connections", true, false, false), ("Log", false, true, false), ("Data", false, false, true) })
+        { bool at = P.NetList == asList && P.NetLog == asLog && P.NetData == asData; var v = Ui.Plain(Ui.T(t, 12.5, at ? FontWeight.SemiBold : FontWeight.Normal, at ? Brushes.White : Ui.B(Ui.Text)), "Show " + t.ToLower(), () => Set(p => (p.NetList, p.NetLog, p.NetData) = (asList, asLog, asData), true)); v.Height = 30; v.Padding = new(16, 0); v.CornerRadius = new(6); v.Background = at ? Ui.B(Ui.Deep) : Brushes.Transparent; views.Children.Add(v); }
         top.Children.Add(Ui.Split(new Border { Background = Ui.B(Ui.Line, .6), CornerRadius = new(6), HorizontalAlignment = HorizontalAlignment.Left, Child = views }, AskSwitch()));
+        if (P.NetData) return DataView(top);
         if (P.NetLog) return LogView(top);
         if (P.NetList) return LinksView(top);
         _map = new NetMap(Flip); _speed = new SpeedChart { Height = 48 }; _downText = Ui.T("", 11.5, FontWeight.Medium, Ui.B(Ui.Brand)); _upText = Ui.T("", 11.5, FontWeight.Medium, Ui.B(Ui.Warn));
@@ -384,7 +386,7 @@ public sealed partial class MainWindow : Window
         if (_fileTrouble != null) file.Children.Add(In(Ui.Notice("alert", _fileTrouble, Ui.Warn)));
         if (_before is { } b) file.Children.Add(In(Ui.Notice("info", "Your settings were restored.", Ui.Brand, "Undo", async () => { _before = null; _fileTrouble = null; await Put(b.Settings, b.Login); Refresh(); })));
         static Control In(Control c) { c.Margin = new(12, 0, 12, 12); return c; }
-        return Ui.Col(16, [Head("General", null), Ui.CardOf([Ui.Option("Open when I sign in", null, StartUp.On, StartUp.Set), Ui.Option("Show an icon by the clock", P.Tray ? null : "Open Deskhand again to see this window", P.Tray, v => Set(p => p.Tray = v, true)), .. OnceSwitch()]),
+        return Ui.Col(16, [Head("General", null), Ui.CardOf([Ui.Option("Open when I sign in", null, StartUp.On, StartUp.Set), FacesCard(), .. InstallRow(), .. OnceSwitch()]),
             .. OnceTrouble(),
             UpdateCard(),
             Ui.CardOf(Ui.Line2("Accent color", "Also the button you point at in the text bar", AccentPicker())),
