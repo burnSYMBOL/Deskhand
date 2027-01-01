@@ -128,6 +128,10 @@ enum Checks {
         let gu = Release.home + "download/v2.0.0/Deskhand-2.0.0-mac-apple-silicon.dmg", gs = "sha256:" + String(repeating: "a", count: 64)
         ok(gh("v2.0.0", gu, gs)?.version == "2.0.0" && gh("v2.0.0", "https://example.com/a.dmg", gs) == nil && gh("v2.0.0", gu, "") == nil && gh("latest", gu, gs) == nil && Release.read(Data("{}".utf8)) == nil, "only takes Deskhand's own files, with a fingerprint")
         // Calendar
+        do {
+            let p = Prefs(), m = NSMenu(); ok(p.menuCalendar && !p.calendarOn, "the calendar is in Deskhand's menu, without an icon of its own"); AppDelegate.shared.menuNeedsUpdate(m)
+            let v = m.items.first { $0.view != nil }, w = m.items.first { $0.title == "Move window" }?.submenu; ok(v?.view.map { $0.frame.width > 240 && $0.frame.height > 250 } == true, "the month is in the menu"); ok(w?.items.first?.title == Spot.left.label && w?.items.contains { $0.title == "More places" } == true && !m.items.contains { $0.title == Spot.left.label }, "the places for windows are all in one submenu")
+        }
         var c = Calendar(identifier: .gregorian); c.timeZone = TimeZone(identifier: "America/New_York")!; c.firstWeekday = 1; let mar = c.date(from: DateComponents(year: 2026, month: 3, day: 15))!
         let days = Month(mar, c).days(c); ok(days.count == 42 && c.component(.weekday, from: days[0]) == 1 && Set(days).count == 42 && days.allSatisfy { c.component(.hour, from: $0) == 0 }, "a month with a clock change has every day once")
         c.firstWeekday = 2; ok(c.component(.weekday, from: Month(mar, c).days(c)[0]) == 2 && Month.names(c).count == 7, "weeks can start on Monday"); ok(c.component(.month, from: Month(mar, c).moved(-3, c).first) == 12, "back over New Year")

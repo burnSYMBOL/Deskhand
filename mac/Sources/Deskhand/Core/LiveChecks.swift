@@ -71,6 +71,7 @@ enum LiveChecks {
         if what == "layout" { layoutCheck(a[3], a[4]); exit(bad == 0 ? 0 : 1) }
         if what == "update" { updateCheck(a[3], a[4]); exit(bad == 0 ? 0 : 1) }
         if what == "bright" { brightCheck(follow: false); brightCheck(follow: true); exit(bad == 0 ? 0 : 1) }
+        if what == "menu" { menuCheck(a.count > 3 ? a[3] : "."); exit(bad == 0 ? 0 : 1) }
         if what == "own" { ownCheck(); exit(bad == 0 ? 0 : 1) }
         guard AX.trusted, a.count >= 5 else { print("needs Accessibility and a test app"); exit(2) }
         log = a[4]
@@ -341,6 +342,25 @@ enum LiveChecks {
         let l = BatteryUse.Load.read(), l0 = BatteryUse.Load(now: l.now, up: l.up - 10); ok(l.times > 0 && l.sum / l.times / 1000 > 1 && l.sum / l.times / 1000 < 200 && BatteryUse.Load.joules(l0, l) != nil, String(format: "macOS adds up what the whole Mac uses: %.1f W on average since it started, %.1f W now", l.sum / l.times / 1000, l.now))
         let i = Charge.Info.read(); ok((i?.full ?? 0) > 50_000 && i!.full < 500_000, String(format: "a full battery holds %.0f Wh, now %.0f", (i?.full ?? 0) / 3600, (BatteryUse.holds() ?? 0) / 3600))
         for x in BatteryUse.shares(BatteryUse.drains(a, b, rest: r, real: all, percent: all / n, full: 100 * n, seconds: n, at: Date(), fresh: true, owner: BatteryUse.owner), span: 0).apps { print(String(format: "    %6.2f W  ", x.percent) + x.name + (x.note.isEmpty ? "" : " (\(x.note))")) }
+    }
+    /// Opens Deskhand's menu for a few seconds and turns a page of the calendar in it with real clicks, so it waits for nobody to be at the Mac.
+    static func menuCheck(_ dir: String) {
+        let idle = CGEventSource.secondsSinceLastEventType(.hidSystemState, eventType: CGEventType(rawValue: ~0)!); if idle < 60 { print("menu: skipped, the Mac was used \(Int(idle)) seconds ago"); exit(3) }
+        let cursor = NSScreen.flip(NSEvent.mouseLocation); defer { CGWarpMouseCursorPosition(cursor) }
+        var p = Prefs(); p.snapOn = false; p.mouseOn = false; p.barOn = false; p.mcOn = false; p.quitOn = false; p.netOn = false; p.batteryIcon = false; Store.shared.p = p; AppDelegate.shared.updateMenu(); wait(1)
+        guard let b = AppDelegate.shared.menuButton else { ok(false, "the icon is there"); return }
+        func later(_ s: Double, _ f: @escaping () -> Void) { RunLoop.main.add(Timer(timeInterval: s, repeats: false) { _ in f() }, forMode: .common) }
+        func view() -> NSView? { NSApp.windows.lazy.compactMap { w in w.isVisible ? w.contentView.flatMap(find) : nil }.first }
+        func find(_ v: NSView) -> NSView? { String(describing: type(of: v)).contains("NSHostingView") ? v : v.subviews.lazy.compactMap(find).first }
+        func shot(_ n: String) { guard let w = view()?.window else { return }; let t = Process(); t.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture"); t.arguments = ["-x", "-o", "-l\(w.windowNumber)", dir + "/\(n).png"]; try? t.run(); t.waitUntilExit() }
+        later(0.8) { ok(view() != nil, "the month is in the open menu"); shot("menu-1")
+            press(106, 26) }
+        later(1.8) { ok(view() != nil, "a click on an arrow keeps the menu open"); shot("menu-2"); press(106, 26) }; later(2.6) { ok(view() != nil, "and so does another"); shot("menu-3") }; later(3.4) { AppDelegate.shared.closeMenu() }
+        func press(_ x: CGFloat, _ y: CGFloat) {
+            guard let v = view(), let w = v.window else { return }; let at = NSScreen.flip(w.convertPoint(toScreen: v.convert(NSPoint(x: v.bounds.width / 2 + x, y: v.isFlipped ? y : v.bounds.height - y), to: nil)))
+            for (n, k) in [CGEventType.mouseMoved, .leftMouseDown, .leftMouseUp].enumerated() { DispatchQueue.global().asyncAfter(deadline: .now() + Double(n) * 0.08) { CGEvent(mouseEventSource: nil, mouseType: k, mouseCursorPosition: at, mouseButton: .left)?.post(tap: .cghidEventTap) } }
+        }
+        b.performClick(nil); wait(0.5); ok(view() == nil, "the month goes with the menu")
     }
     static func barCheck(_ dir: String) {
         func strip() -> CGRect? {

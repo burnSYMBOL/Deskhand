@@ -207,6 +207,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     func windowWillClose(_ n: Notification) { guard Role.window else { return }; Traffic.shared.stop(); KeyRecorder.shared.leave(); DispatchQueue.main.async { WindowSide.shared.finish() } }
 
     var menuButton: NSStatusBarButton? { item?.button }
+    func closeMenu() { item?.menu?.cancelTracking() }
     func updateMenu() {
         guard Store.shared.p.menuIcon else { if let item { NSStatusBar.system.removeStatusItem(item) }; item = nil; return }
         if item != nil { return }
@@ -237,12 +238,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             (menu ?? m).addItem(i)
         }
         if !AX.trusted { add("Finish setting up…", #selector(open(_:)), symbol: "exclamationmark.triangle"); m.addItem(.separator()) }
-        for s in [Spot.left, .right, .full, .almost, .pair, .restore] { add(s.label, #selector(snap(_:)), tag: s.rawValue) }
-        let more = NSMenu()
+        if Store.shared.p.menuCalendar { m.addItem(MenuCalendar.entry(in: m)); m.addItem(.separator()) }
+        let wm = NSMenu(); for s in [Spot.left, .right, .full, .almost, .pair, .restore] { add(s.label, #selector(snap(_:)), tag: s.rawValue, to: wm) }
+        wm.addItem(.separator()); let more = NSMenu()
         for s in [Spot.top, .bottom, .topLeft, .topRight, .bottomLeft, .bottomRight, .leftThird, .middleThird, .rightThird, .leftTwoThirds, .rightTwoThirds, .center, .nextScreen] {
             add(s.label, #selector(snap(_:)), tag: s.rawValue, to: more)
         }
-        let mi = NSMenuItem(title: "More places", action: nil, keyEquivalent: ""); mi.submenu = more; m.addItem(mi)
+        let mi = NSMenuItem(title: "More places", action: nil, keyEquivalent: ""); mi.submenu = more; wm.addItem(mi)
+        let wi = NSMenuItem(title: "Move window", action: nil, keyEquivalent: ""); wi.submenu = wm; m.addItem(wi)
         let lm = NSMenu(); Layouts.shared.fill(lm); let li = NSMenuItem(title: "Layouts", action: nil, keyEquivalent: ""); li.submenu = lm; m.addItem(li)
         m.addItem(.separator())
         for f in Page.features { add(f.title, #selector(toggle(_:)), on: Store.shared.p[keyPath: f.key!], tag: f.rawValue) }
@@ -253,6 +256,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         add("Open Deskhand…", #selector(open(_:)))
         add("Quit Deskhand", #selector(quit))
     }
+    /// The month is only kept while the menu is open.
+    func menuDidClose(_ m: NSMenu) { DispatchQueue.main.async { m.items.first { $0.view != nil }?.view = nil } }
     @objc private func snap(_ i: NSMenuItem) { if let r = i.representedObject as? String, let s = Spot(rawValue: r) { Snapper.shared.act(s) } }
     @objc private func toggle(_ i: NSMenuItem) { if let r = i.representedObject as? String, let k = Page(rawValue: r)?.key { Store.shared.p[keyPath: k].toggle() } }
     @objc private func open(_ i: Any) { showWindow() }

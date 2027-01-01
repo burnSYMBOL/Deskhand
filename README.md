@@ -83,7 +83,7 @@ The log marks apps that are new, have no known maker, or were reached from outsi
 | 🚪 Quit apps when their last window closes | ✅ | |
 | 🧹 Uninstall apps with the files they left elsewhere | ✅ | |
 | ⬛ Black menu bar that hides the notch | ✅ | |
-| 📅 Calendar in the menu bar | ✅ | |
+| 📅 Calendar in Deskhand's menu, or with an icon of its own | ✅ | |
 | ☀️ Extra bright: everything uses the light an XDR screen keeps for HDR video (off until you switch it on) | ✅ | |
 | 🔋 Stop charging at 80%, or where you like, and go to 100% just once when you need it | ✅ | |
 

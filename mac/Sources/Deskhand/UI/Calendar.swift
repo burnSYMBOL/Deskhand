@@ -15,7 +15,7 @@ struct Month: Equatable {
     static func names(_ c: Calendar = .current) -> [String] { let n = c.veryShortStandaloneWeekdaySymbols; return (0..<7).map { n[($0 + c.firstWeekday - 1) % 7] } }
 }
 
-/// The optional calendar in the menu bar. macOS says when a new day starts, so it never has to look at the clock.
+/// The calendar in Deskhand's menu, and the optional icon of its own in the menu bar. macOS says when a new day starts, so it never has to look at the clock.
 final class MenuCalendar: NSObject, NSPopoverDelegate {
     static let shared = MenuCalendar()
     private var item: NSStatusItem?, pop: NSPopover?, tokens: [Any] = []
@@ -30,6 +30,10 @@ final class MenuCalendar: NSObject, NSPopoverDelegate {
         item?.button?.image = p.calendarText ? nil : Self.icon(Calendar.current.component(.day, from: now))
         item?.button?.title = p.calendarText ? now.formatted(.dateTime.weekday(.abbreviated).month(.abbreviated).day()) : ""
         item?.button?.toolTip = now.formatted(date: .complete, time: .omitted)
+    }
+    static func entry(in m: NSMenu) -> NSMenuItem {
+        let i = NSMenuItem(title: "Calendar", action: nil, keyEquivalent: ""), v = NSHostingView(rootView: CalendarView(done: { [weak m] in m?.cancelTracking() }).frame(maxWidth: .infinity))
+        v.frame.size = v.fittingSize; v.autoresizingMask = .width; i.view = v; return i
     }
     static func icon(_ day: Int) -> NSImage {
         let i = NSImage(size: NSSize(width: 19, height: 18), flipped: false) { _ in
@@ -53,6 +57,7 @@ final class MenuCalendar: NSObject, NSPopoverDelegate {
 
 struct CalendarView: View {
     @State var month = Month(Date())
+    var done: () -> Void = {}
     @ObservedObject var store = Store.shared
     private let cal = Calendar.current
     var body: some View {
@@ -77,7 +82,7 @@ struct CalendarView: View {
                     }
                 }
             }
-            Button("Open Calendar") { NSWorkspace.shared.open(URL(fileURLWithPath: "/System/Applications/Calendar.app")) }.buttonStyle(.link).font(.system(size: 12)).tint(.brand)
+            Button("Open Calendar") { done(); NSWorkspace.shared.open(URL(fileURLWithPath: "/System/Applications/Calendar.app")) }.buttonStyle(.link).font(.system(size: 12)).tint(.brand)
         }
         .padding(14).background(KeyArrows { month = month.moved($0) })
     }

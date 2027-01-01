@@ -117,7 +117,8 @@ struct Prefs: Codable, Equatable {
     var blackBar = false
     var blackRound = false
     var blackNotchOnly = false
-    var calendarOn = false
+    var menuCalendar = true // the month at the top of Deskhand's own menu
+    var calendarOn = false // an icon of its own
     var calendarText = false // "Mon Dec 28" instead of the little page
     var calendarWeeks = false
     // Layouts

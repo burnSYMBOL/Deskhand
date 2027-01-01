@@ -38,11 +38,13 @@ struct MenuBarPage: View {
             }
             HStack(alignment: .top, spacing: 16) {
                 Card {
-                    Switch("Calendar in the menu bar", "Click it to see the month", $store.p.calendarOn)
+                    Switch("Calendar in Deskhand's menu", store.p.menuIcon ? "Click Deskhand's icon in the menu bar" : "Deskhand's icon is hidden, see General", $store.p.menuCalendar).disabled(!store.p.menuIcon)
+                    Rule()
+                    Switch("Separate calendar icon", "A second icon with the day on it", $store.p.calendarOn)
                     Rule()
                     Row(title: "Show") { Picker("Show", selection: $store.p.calendarText) { Text("The day").tag(false); Text("The date").tag(true) }.labelsHidden().fixedSize() }.disabled(!store.p.calendarOn)
                     Rule()
-                    Switch("Week numbers", nil, $store.p.calendarWeeks).disabled(!store.p.calendarOn)
+                    Switch("Week numbers", nil, $store.p.calendarWeeks)
                 }
                 CalendarView().background(Color.card, in: RoundedRectangle(cornerRadius: 12, style: .continuous)).overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Color.line))
             }
