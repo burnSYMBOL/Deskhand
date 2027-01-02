@@ -148,7 +148,7 @@ macOS only lets apps move windows and read selected text with that permission. W
 - **Low Power Mode on a Mac:** macOS asks for your password once, because only an administrator may switch it.
 - **Bluetooth batteries:** only what a device tells your system. AirPods don't tell Windows.
 - **Battery use:** off until you turn it on, so nothing is recorded before. On a Mac it shows each app, the screen, memory, macOS and sleep. Wi-Fi, storage and a few other parts have no meter, so they share one line. On Windows it depends on the PC: with an energy meter for the processor you see where the battery went, but the screen is together with the other parts. Without one it goes by how much work each program did.
-- **Charge limit below 80%:** needs a small helper that hasn't been tried on a real Mac. From 80% up, macOS's own limit does the work.
+- **Charge limit below 80%:** needs a small helper. From 80% up, macOS's own limit does the work.
 - **Extra bright:** needs an XDR screen, such as in a 14 or 16-inch MacBook Pro with Apple silicon. It was tried on one of those, but not on Apple's separate XDR displays. A white page gets about twice as bright, going by the screen's power use. That also uses more battery.
 - **Blocking on the Mac:** can't stop programs that run as the system itself.
 - **A set number of connections:** exact on the Mac. A web page often opens more than one, so 6 connections can mean fewer than 6 pages. On Windows the connection that goes over the limit can start before it is cut.
