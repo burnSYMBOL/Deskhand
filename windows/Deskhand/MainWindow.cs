@@ -386,7 +386,7 @@ public sealed partial class MainWindow : Window
         if (_fileTrouble != null) file.Children.Add(In(Ui.Notice("alert", _fileTrouble, Ui.Warn)));
         if (_before is { } b) file.Children.Add(In(Ui.Notice("info", "Your settings were restored.", Ui.Brand, "Undo", async () => { _before = null; _fileTrouble = null; await Put(b.Settings, b.Login); Refresh(); })));
         static Control In(Control c) { c.Margin = new(12, 0, 12, 12); return c; }
-        return Ui.Col(16, [Head("General", null), Ui.CardOf([Ui.Option("Open when I sign in", null, StartUp.On, StartUp.Set), FacesCard(), .. InstallRow(), .. OnceSwitch()]),
+        return Ui.Col(16, [Head("General", null), Ui.CardOf([Ui.Option("Open when I sign in", null, StartUp.On, StartUp.Set), FacesCard(), CloseRow(), .. InstallRow(), .. OnceSwitch()]),
             .. OnceTrouble(),
             UpdateCard(),
             Ui.CardOf(Ui.Line2("Accent color", "Also the button you point at in the text bar", AccentPicker())),

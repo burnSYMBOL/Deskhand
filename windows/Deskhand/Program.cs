@@ -67,11 +67,13 @@ static class StartUp
 
 public sealed class App : Application
 {
-    MainWindow? _w; readonly Dictionary<string, (TrayIcon Icon, string State)> _trays = []; NativeMenu? _batteryMenu, _soundMenu; Timer? _midnight; static bool _ending; static App? _me;
+    MainWindow? _w; readonly Dictionary<string, (TrayIcon Icon, string State)> _trays = []; readonly TrayIcons _icons = []; NativeMenu? _batteryMenu, _soundMenu; Timer? _midnight; static bool _ending; static App? _me;
     /// <summary>The date or the charge may be another one now.</summary>
     internal static void Look() => _me?.Tray();
     /// <summary>The window was closed. The first time a note tells where Deskhand went.</summary>
-    internal static void Closed() { if (_ending || Program.Headless || Prefs.Now.TrayTold || !Prefs.Now.Welcomed) return; Prefs.Set(p => p.TrayTold = true); Notes.Show(new("tray", "Deskhand keeps running", "Its icon is by the clock, maybe behind the little arrow. Click it to come back, or right-click for the menu, where you can also quit.", "arrow-down"), 14); }
+    internal static bool Ends(bool fine, Prefs p) => fine && p.CloseQuits;
+    /// <summary>The window has ended. Fine: it was closed, and did not crash.</summary>
+    internal static void Closed(bool fine) { if (_ending || Program.Headless) return; if (Ends(fine, Prefs.Now)) { Quit(); return; } if (Prefs.Now.IconTold || !Prefs.Now.Welcomed) return; Prefs.Set(p => p.IconTold = true); Notes.Show(new("tray", "Deskhand keeps running", "Its icon is by the clock, maybe behind the little arrow. Click it to come back, or right-click for the menu, where you can also quit.", "arrow-down"), 14); }
     readonly ColorPaletteResources _dark = new() { RegionColor = Avalonia.Media.Color.Parse("#15171C") }, _light = new() { RegionColor = Avalonia.Media.Color.Parse("#F4F5F7") };
     /// <summary>Sliders, lists and text boxes follow the accent color too.</summary>
     void Paint() { var a = Accent.Now; if (_dark.Accent != a.FillDark) _dark.Accent = a.FillDark; if (_light.Accent != a.Fill) _light.Accent = a.Fill; }
@@ -116,11 +118,13 @@ public sealed class App : Application
     static void Open(string page = "") => Side.Show(page);
     /// <summary>Ends all of Deskhand, also when asked in the window.</summary>
     internal static void Quit() { _ending = true; if (Program.Window) { WindowSide.Send("quit"); return; } (Current?.ApplicationLifetime as IClassicDesktopStyleApplicationLifetime)?.Shutdown(); }
+    internal IEnumerable<TrayIcon> Icons => _trays.Values.Select(t => t.Icon);
     /// <summary>What shows by the clock, and the menu behind it. Always at least one icon, because that is where Deskhand is once its window is closed.</summary>
-    void Tray()
+    internal void Tray()
     {
         var bat = Battery.Read(); var now = DateTime.Now; var faces = Faces.Of(Prefs.Now, bat != null, Awake.Any);
-        foreach (var gone in _trays.Keys.Where(k => !faces.Contains(k)).ToList()) { _trays[gone].Icon.Dispose(); _trays.Remove(gone); }
+        foreach (var gone in _trays.Keys.Where(k => !faces.Contains(k)).ToList()) { _icons.Remove(_trays[gone].Icon); _trays.Remove(gone); }
+        if (TrayIcon.GetIcons(this) != _icons) TrayIcon.SetIcons(this, _icons); // an icon only shows once it is in this list
         foreach (var f in faces)
         {
             var state = Faces.State(f, bat, now); bool had = _trays.TryGetValue(f, out var t);
@@ -147,6 +151,7 @@ public sealed class App : Application
         m.Items.Add(new NativeMenuItemSeparator());
         Add("Open Deskhand", () => Open()); Add("Quit Deskhand", Quit);
         foreach (var t in _trays.Values) t.Icon.Menu = m;
+        foreach (var t in _trays.Values) if (!_icons.Contains(t.Icon)) try { _icons.Add(t.Icon); } catch (Exception e) { Program.Log("The icon by the clock: " + e.Message); } // last, so it shows with everything it has
     }
     bool _hooked;
     static void Put(NativeMenu m, string t, Action? a, bool? on = null) { var i = new NativeMenuItem(t) { IsEnabled = a != null }; if (on is { } v) { i.ToggleType = MenuItemToggleType.CheckBox; i.IsChecked = v; } if (a != null) i.Click += (_, _) => a(); m.Items.Add(i); }

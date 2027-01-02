@@ -113,6 +113,7 @@ struct Prefs: Codable, Equatable {
     var askKnown: [String] = [] // where the programs are that were answered for, or were here before
     var logOn = false
     var passes: [Pass] = [] // blocked apps that may go online for a while
+    var closeQuits = false // closing the window ends Deskhand too
     // Menu bar
     var blackBar = false
     var blackRound = false

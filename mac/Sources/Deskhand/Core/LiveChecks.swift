@@ -400,6 +400,9 @@ enum LiveChecks {
         // Quitting it, as a logout does, ends it at once and asks the main program to quit too.
         var said = false; Side.shared.quitHere = { said = true }; Side.shared.show(); wait(2); let kid2 = Side.shared.pid
         NSRunningApplication(processIdentifier: kid2)?.terminate(); wait(1.5); ok(said && kill(kid2, 0) != 0, "quitting the window quits all of Deskhand and never holds up a logout")
+        func shut() { if let c = AX(pid: Side.shared.pid).windows.first?.closeButton { AXUIElementPerformAction(c.el, kAXPressAction as CFString) }; wait(1.5) }
+        said = false; Side.shared.show(); wait(2); shut(); ok(!said, "closing the window leaves Deskhand in the menu bar"); let ends = Store.shared.p.closeQuits
+        Store.shared.p.closeQuits = true; Side.shared.show(); wait(2); shut(); ok(said, "or ends Deskhand, if the user chose that"); Store.shared.p.closeQuits = ends
         ok(memory() - before < 3, String(format: "memory: the window took %.0f MB, the main program went from %.1f to %.1f MB", Double(i.ri_phys_footprint) / 1_048_576, before, memory())); front?.activate(); _ = bag
     }
     static func ownCheck() {

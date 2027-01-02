@@ -50,7 +50,13 @@ static class Faces
         for (int i = 0; i < sizes.Length; i++) { var e = w.Slice(6 + 16 * i, 16); e[0] = e[1] = (byte)sizes[i]; e[4] = 1; e[6] = 32; BinaryPrimitives.WriteInt32LittleEndian(e[8..], pics[i].Length); BinaryPrimitives.WriteInt32LittleEndian(e[12..], at); pics[i].CopyTo(w[at..]); at += pics[i].Length; }
         return o;
     }
-    public static WindowIcon Icon(string face, Battery? b, DateTime now) => new(face == Hand ? AssetLoader.Open(new Uri("avares://Deskhand/app.ico")) : new MemoryStream(Ico(face, b, now, LightBar())));
+    static WindowIcon Plain() => new(AssetLoader.Open(new Uri("avares://Deskhand/app.ico")));
+    /// <summary>If one can't be drawn, Deskhand's own stands in: without any icon nobody could find Deskhand again.</summary>
+    public static WindowIcon Icon(string face, Battery? b, DateTime now)
+    {
+        if (face == Hand) return Plain();
+        try { return new(new MemoryStream(Ico(face, b, now, LightBar()))); } catch (Exception e) { Program.Log("Drawing the icon: " + e.Message); return Plain(); }
+    }
 
     // ---- The month ----
     static Window? _month; static long _closed;

@@ -143,7 +143,7 @@ macOS only lets apps move windows and read selected text with that permission. W
 <summary><b>Good to know</b></summary>
 <br>
 
-- **Closing the window** doesn't quit Deskhand. It stays in the menu bar or by the clock, where you can quit it too. Windows may keep the icon behind the little arrow: drag it out to always see it.
+- **Closing the window** doesn't quit Deskhand. It stays in the menu bar or by the clock, where you can quit it too. Windows may keep the icon behind the little arrow: drag it out to always see it. Want it gone with its window instead? **General → Quit when I close this window**.
 - **Volume of each app on a Mac:** needs macOS 14.2, which asks for permission the first time you move a slider. Nothing is recorded.
 - **Low Power Mode on a Mac:** macOS asks for your password once, because only an administrator may switch it.
 - **Bluetooth batteries:** only what a device tells your system. AirPods don't tell Windows.

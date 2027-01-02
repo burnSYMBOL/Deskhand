@@ -138,4 +138,5 @@ public sealed partial class MainWindow
         Tile(Faces.Hand, "Deskhand", P.FaceHand, (p, v) => p.FaceHand = v); Tile(Faces.Day, "Calendar", P.FaceDay, (p, v) => p.FaceDay = v); if (b != null) Tile(Faces.Bat, "Battery", P.FaceBattery, (p, v) => p.FaceBattery = v);
         return Ui.Line2("By the clock", "Pick one or more. Deskhand stays there when you close this window, maybe behind the little arrow: drag it out to always see it. A cup joins while the PC is kept awake", tiles);
     }
+    Control CloseRow() => Ui.Option("Quit when I close this window", Prefs.Now.CloseQuits ? "Deskhand ends with its window, and all it does stops until you open it again" : "Off: Deskhand goes on by the clock, and everything keeps working", Prefs.Now.CloseQuits, v => Set(p => p.CloseQuits = v, true));
 }

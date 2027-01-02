@@ -424,6 +424,8 @@ struct GeneralPage: View {
                 Switch("Open when I log in", nil, Binding(get: { live.login }, set: { live.setLogin($0) }))
                 Rule()
                 Row(title: "Button in the menu bar", note: "Deskhand's icon, the calendar, the battery or all three") { Button("Choose…") { Nav.shared.page = .menubar } }
+                Rule()
+                Switch("Quit when I close this window", store.p.closeQuits ? "Deskhand ends with its window, and all it does stops until you open it again" : "Off: Deskhand goes on in the menu bar, and everything keeps working", $store.p.closeQuits)
             }
             UpdateCard()
             Card { Row(title: "Accent color", note: "Also the button you point at in the text bar") { AccentPicker() } }

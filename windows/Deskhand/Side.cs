@@ -46,7 +46,7 @@ public static class Side
         }
         catch (Exception e) { Program.Log("The window did not open: " + e.Message); }
     }
-    static void Closed(Process p) { if (_p != p) return; _p = null; _to = null; Input.Paused = false; _asked?.TrySetResult(false); p.Dispose(); App.Closed(); }
+    static void Closed(Process p) { if (_p != p) return; _p = null; _to = null; Input.Paused = false; _asked?.TrySetResult(false); bool fine = false; try { fine = p.ExitCode == 0; } catch { } p.Dispose(); App.Closed(fine); }
     static void Send(string word, string json) { try { _to?.WriteLine(word + " " + json); _to?.Flush(); } catch (Exception e) when (e is IOException or ObjectDisposedException or InvalidOperationException) { } }
 
     static async void Got(string line)

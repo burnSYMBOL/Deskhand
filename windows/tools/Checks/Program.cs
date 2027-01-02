@@ -9,6 +9,16 @@ using Avalonia.Threading;
 using Avalonia.VisualTree;
 using Deskhand;
 
+// "live-icon": the real program with the real system around it, for a moment, and says whether the icon by the clock was really put up. Give it a HOME of its own.
+if (args is ["live-icon"])
+{
+    Deskhand.Program.ShowSignal = new(false, EventResetMode.AutoReset); Installed.Leave = new(false, EventResetMode.AutoReset); new Thread(() =>
+    {
+        Thread.Sleep(4_000); // an icon has its system part only once the toolkit has really put it up
+        Dispatcher.UIThread.Invoke(() => { var i = ((App)Application.Current!).Icons; Console.WriteLine($"made {i.Count()}, up {i.Count(x => x.NativeMenuExporter != null)}"); }); Environment.Exit(0);
+    }) { IsBackground = true }.Start();
+    return Deskhand.Program.BuildAvaloniaApp().StartWithClassicDesktopLifetime(["--quiet"], Avalonia.Controls.ShutdownMode.OnExplicitShutdown);
+}
 // The settings window as a program of its own, without a screen: does what a person would, then closes.
 if (args is ["--window", ..])
 {
@@ -207,6 +217,7 @@ Ok(Places.Swipe(.1, .1, false) == Spot.TopRight && Places.Swipe(-.1, .1, false) 
     Ok(Spy.Path("C:#Program Files#Zoom#Zoom.exe") == @"C:\Program Files\Zoom\Zoom.exe" && Spy.Store("Microsoft.WindowsCamera_8wekyb3d8bbwe") == "Windows Camera" && Spy.New([new("Zoom", "z")], [new("Zoom", "z"), new("Teams", "t")]).Single().Name == "Teams" && Spy.New([new("A", "a")], []).Count == 0, "a note only for who starts using the camera or microphone");
     Ok(Faces.Of(new(), true, false).SequenceEqual([Faces.Hand]) && Faces.Of(new() { FaceHand = false }, true, false).SequenceEqual([Faces.Hand]) && Faces.Of(new() { FaceHand = false, FaceBattery = true }, false, false).SequenceEqual([Faces.Hand]), "there is always an icon by the clock"); Ok(Faces.Of(new() { FaceDay = true, FaceBattery = true }, true, true).Count == 4 && !Faces.Of(new() { FaceHand = false, FaceDay = true }, true, false).Contains(Faces.Hand), "any of the three, and a cup while awake");
     Ok(Faces.State(Faces.Day, null, eve) != Faces.State(Faces.Day, null, eve.AddDays(1)) && Faces.State(Faces.Bat, new(50, false, false, 0), eve) != Faces.State(Faces.Bat, new(50, true, true, 0), eve) && Faces.State(Faces.Day, null, eve) == Faces.State(Faces.Day, null, eve.AddHours(1)), "the picture only changes when it has to");
+    Ok(!new Prefs().CloseQuits && !App.Ends(true, new()) && App.Ends(true, new() { CloseQuits = true }) && !App.Ends(false, new() { CloseQuits = true }) && Prefs.Parse(new Prefs { CloseQuits = true }.Text()).CloseQuits, "closing the window ends Deskhand only if asked for, and never after a crash");
     var fresh = new Prefs(); Ok(!fresh.NightOn && !fresh.HogOn && !fresh.LowOn && !fresh.SpyOn && !PowerNews.Wanted(fresh) && PowerNews.Wanted(new() { FaceBattery = true }), "everything new is off at first, and then nothing is listened to");
     var bk = Backup.Read(Backup.Write(new() { SaverForce = 1, SaverOwn = 25, NightStrong = .8, LowAt = 40, SpyOn = true }, false)).Settings!; Ok(bk is { SaverForce: 0, SaverOwn: -1, NightStrong: .8, LowAt: 40, SpyOn: true }, "a saved file has the new settings, but not what belongs to this moment");
     // Battery

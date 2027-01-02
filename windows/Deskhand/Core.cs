@@ -196,7 +196,8 @@ public sealed class Prefs
     public bool FaceDay { get; set; }
     public bool FaceBattery { get; set; }
     public bool Portable { get; set; } // leave it where it was opened, don't offer to install it
-    public bool TrayTold { get; set; } // where Deskhand goes when its window closes was said once
+    public bool CloseQuits { get; set; } // closing the window ends Deskhand too
+    public bool IconTold { get; set; } // where Deskhand goes when its window closes was said once
     public bool HogOn { get; set; }
     /// <summary>The energy saver below a percentage, whether it was switched on (1) or off (2) until the charger comes, and the user's own number meanwhile (-1: Windows has it).</summary>
     public bool LowOn { get; set; }

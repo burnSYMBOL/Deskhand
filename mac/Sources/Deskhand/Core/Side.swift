@@ -59,7 +59,7 @@ final class Side {
         guard let exe = Bundle.main.executableURL else { return }
         let t = Process(), i = Pipe(), o = Pipe()
         t.executableURL = exe; t.arguments = ["--window"] + (page.map { [$0.rawValue] } ?? []); t.standardInput = i; t.standardOutput = o
-        t.terminationHandler = { t in DispatchQueue.main.async { if Side.shared.task === t { Side.shared.closed() } } }
+        t.terminationHandler = { t in DispatchQueue.main.async { if Side.shared.task === t { Side.shared.closed(); if t.terminationReason == .exit, t.terminationStatus == 0, Store.shared.p.closeQuits { Side.shared.quitHere() } } } }
         let w = Wire<ToMain, ToWindow>(read: o.fileHandleForReading, write: i.fileHandleForWriting, got: { [weak self] in self?.got($0) }, ended: {})
         do { try t.run() } catch { NSLog("Deskhand: the window did not open: \(error.localizedDescription)"); return }
         try? i.fileHandleForReading.close(); try? o.fileHandleForWriting.close() // or this side never hears that the other one ended
